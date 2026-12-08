@@ -1,0 +1,12 @@
+{
+  "versao": 20261208005649,
+  "arquivos": {
+    "index.html": "d95ae025595cd20650b43439520307914ec8509ce5cde34c35fe4a3e97476eb0",
+    "app.js": "890ab392ef3694698dfbaa07a3580749b820f7adb42a6732a21254df2b19973a",
+    "estilo.css": "3c30fb70a28f6a8795983dbfaf0e802beded034441540db5f7c134d320130a70",
+    "config.js": "6c2cee5fa60b6522cbcdd53338351d7687f29444a9a0e356f1cfcd69ccb52bd2",
+    "img/icone.png": "d90c6ae34270efbf837cb7ece900598a2f60da9c35c18a6deaa159efae173ad8",
+    "img/logo-storys.png": "ada5991a5864f92d012f273b25d6e0a02590475fab16053be7d3677f69f6eef4",
+    "img/logo-zen.webp": "47ae6d5cee7729307ec48bfac6ccc7add25df6d14fc77d95b9f38cc0008683d3"
+  }
+}

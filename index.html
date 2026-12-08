@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Controle Financeiro Story's</title>
+<meta name="theme-color" content="#1f9d44">
+<link rel="icon" type="image/png" href="img/icone.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+<!-- ======== aviso de configuração ======== -->
+<div id="v-config" class="config-aviso" hidden>
+  <div class="painel" style="padding:20px">
+    <h2 style="text-transform:none;letter-spacing:0;font-size:18px;color:var(--fg);margin-bottom:8px">Falta configurar o Supabase</h2>
+    <p>Abra o arquivo <code>config.js</code> e preencha <code>SUPABASE_URL</code> e <code>SUPABASE_ANON_KEY</code> com os dados do seu projeto (Supabase › Project Settings › API). Depois recarregue esta página.</p>
+  </div>
+</div>
+
+<!-- ======== login ======== -->
+<div id="v-login" class="login-wrap" hidden>
+  <form class="painel login" id="formLogin" novalidate>
+    <img class="logo-login" src="img/logo-storys.png" alt="Story's">
+    <h1>Controle financeiro</h1>
+    <p>Entre com o e-mail e a senha cadastrados.</p>
+    <div class="campo"><label for="loginEmail">E-mail</label><input id="loginEmail" type="email" autocomplete="username"></div>
+    <div class="campo"><label for="loginSenha">Senha</label><input id="loginSenha" type="password" autocomplete="current-password"></div>
+    <button class="btn prim" type="submit" id="btnEntrar">Entrar</button>
+    <span class="erro" id="loginErro" role="alert"></span>
+  </form>
+</div>
+
+<!-- ======== app ======== -->
+<div class="app" id="v-app" hidden>
+  <nav class="pastas" aria-label="Pastas">
+    <div class="marca"><img id="marcaLogo" src="img/logo-storys.png" alt="Story's"><span>Controle financeiro</span><small id="marcaEmpresa"></small></div>
+    <select id="lojaSel" aria-label="Loja" hidden style="margin:0 12px 8px"><option value="2">Story's</option><option value="1">Zen Banca</option><option value="3">Zen Loja</option></select>
+    <div class="grupo-label">Caixa</div>
+    <button class="pasta" data-view="caixa">Caixa</button>
+    <button class="pasta" data-view="envios">Envios do Guga</button>
+    <button class="pasta" data-view="unitv">Vendas UniTv</button>
+    <div class="grupo-label adm">Administração</div>
+    <button class="pasta adm" data-view="contas">Contas e saldos</button>
+    <button class="pasta adm" data-view="pedidos">Pedidos de compra</button>
+    <button class="pasta adm" data-view="formas">Formas de pagamento</button>
+    <button class="pasta adm" data-view="historico">Histórico</button>
+  </nav>
+
+  <main>
+    <div class="topo">
+      <h1 id="titulo">Caixa</h1>
+      <div class="data-nav" id="dataNav">
+        <button id="diaAnt" aria-label="Dia anterior">‹</button>
+        <input class="campo-data" id="dia" aria-label="Data">
+        <button id="diaProx" aria-label="Próximo dia">›</button>
+      </div>
+      <span class="status" id="status"></span>
+      <div class="quem"><span id="quemNome"></span><button class="sair" id="btnSair">Sair</button></div>
+    </div>
+
+    <!-- ===== CAIXA ===== -->
+    <section id="v-caixa" hidden>
+      <div class="grade">
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="painel">
+            <div class="painel-cab"><h2 id="formTitulo">Novo lançamento</h2></div>
+            <div id="formBloqueio" class="bloqueio" hidden></div>
+            <form class="lanc" id="form" novalidate>
+              <div class="seg" id="tipos" role="group" aria-label="Tipo"></div>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 180px"><label for="valor" id="valorLabel">Valor (R$)</label><input id="valor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+                <div class="campo"><label for="descricao" id="descLabel">Cliente / observação</label><input id="descricao" autocomplete="off"></div>
+              </div>
+              <div class="campo"><label>Forma de pagamento</label><div class="contas" id="contas" role="group" aria-label="Forma de pagamento"></div></div>
+              <div class="linha" id="linhaCliente" hidden>
+                <div class="campo"><label for="cliente">Cliente (conta corrente)</label><input id="cliente" list="listaClientes" autocomplete="off" placeholder="Escolha ou digite um nome novo"><datalist id="listaClientes"></datalist></div>
+              </div>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 150px"><label for="pedido">Nº do pedido</label><input id="pedido" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 160px"><label for="entrega">Entrega</label><select id="entrega"><option value="">Sem entrega</option><option value="motoboy">Motoboy</option><option value="correio">Correio</option></select></div>
+                <div class="campo" style="flex:0 1 130px" id="campoFrete" hidden><label for="frete">Frete (R$)</label><input id="frete" class="num" inputmode="decimal" placeholder="0,00"></div>
+              </div>
+              <p class="ajuda" id="freteInfo" hidden></p>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="btnSalvar">Lançar</button>
+                <button type="button" class="btn" id="btnCancelarEdicao" hidden>Descartar edição</button>
+                <span class="erro" id="erro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+          <div class="painel">
+            <div class="painel-cab">
+              <h2>Lançamentos do dia</h2>
+              <div class="filtros-lista">
+              <select id="filtroForma" aria-label="Filtrar por forma de pagamento"><option value="">Todas as formas</option></select>
+              <div class="filtros" id="filtros">
+                <button data-f="todos" aria-pressed="true">Todos</button>
+                <button data-f="pend" aria-pressed="false">Não conferidos</button>
+                <button data-f="prazo" aria-pressed="false">Abertos</button>
+              </div>
+              </div>
+            </div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Forma</th><th>Cliente / obs.</th><th class="v">Valor</th><th>Conferência</th><th></th></tr></thead>
+              <tbody id="linhas"></tbody>
+            </table></div>
+          </div>
+          <!-- importar vendas do Bling (fase 2) -->
+          <div class="painel" id="blingImpPainel" hidden>
+            <div class="painel-cab"><h2 id="blingImpTitulo">Vendas do Bling para lançar</h2><div class="filtros"><button type="button" id="blingImpFechar">Fechar</button></div></div>
+            <div class="legenda" id="blingImpAviso"></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th></th><th>Nº</th><th>Forma</th><th>Cliente</th><th class="v">Valor</th></tr></thead>
+              <tbody id="blingImpLinhas"></tbody>
+            </table></div>
+            <div class="acoes-form" style="padding:12px 16px">
+              <button type="button" class="btn prim" id="blingImpLancar">Lançar</button>
+              <span class="erro" id="blingImpErro" role="alert"></span>
+            </div>
+          </div>
+          <!-- comparação com o Bling (fase 1: só leitura) -->
+          <div class="painel" id="blingPainel" hidden>
+            <div class="painel-cab"><h2 id="blingTitulo">Bling × caixa</h2><div class="filtros"><button type="button" id="blingFechar">Fechar</button></div></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Forma de pagamento</th><th class="v">No Bling</th><th class="v">No caixa</th><th class="v">Diferença</th></tr></thead>
+              <tbody id="blingResumo"></tbody>
+            </table></div>
+            <div class="legenda" id="blingAviso"></div>
+            <div class="painel-cab" style="border-top:1px solid var(--line)"><h2>Vendas do dia no Bling</h2></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Nº</th><th>Cliente</th><th>Pagamento</th><th class="v">Total</th><th>Situação</th></tr></thead>
+              <tbody id="blingVendas"></tbody>
+            </table></div>
+            <details class="bruto"><summary>Dados da 1ª venda como vieram do Bling (para conferir os campos)</summary><pre id="blingBruto"></pre></details>
+          </div>
+        </div>
+        <aside class="resumo">
+          <div class="painel"><div class="painel-cab"><h2>Resumo do dia</h2></div><div class="totais" id="totais"></div></div>
+          <div class="painel"><div class="pend-grade" id="pendencias"></div></div>
+          <div class="painel"><div class="fechar" id="fechar"></div></div>
+          <div class="painel" id="blingAside">
+            <div class="painel-cab"><h2>Bling</h2></div>
+            <div class="fechar">
+              <p>As vendas do Bling entram sozinhas a cada 10 minutos (8h–20h). Este botão traz agora e mostra as que precisam de complemento (ex.: transferência bancária: escolha para onde foi o dinheiro). Venda com entrega: clique em <b>Frete</b> na venda.</p>
+              <p id="blingSync" class="legenda" style="margin:0"></p>
+              <div id="blingAvisos" class="adm"></div>
+              <button type="button" class="btn prim" id="blingImportar">Importar vendas do Bling</button>
+              <button type="button" class="btn adm" id="blingComparar">Comparar com o Bling</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== ENVIOS DO GUGA ===== -->
+    <section id="v-envios" hidden>
+      <div class="grade">
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="painel">
+            <div class="painel-cab"><h2 id="envFormTitulo">Novo envio</h2><span style="font-size:12px;color:var(--muted)">Guga pagou na conta da Liz</span></div>
+            <div id="envBloqueio" class="bloqueio" hidden>O caixa deste dia está fechado. Só um administrador pode alterar.</div>
+            <form class="lanc" id="envForm" novalidate>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 180px"><label for="envValor">Valor (R$)</label><input id="envValor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+                <div class="campo"><label for="envNome">Nome no comprovante</label><input id="envNome" autocomplete="off"></div>
+              </div>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="envSalvar">Lançar envio</button>
+                <button type="button" class="btn" id="envDescartar" hidden>Descartar edição</button>
+                <span class="erro" id="envErro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+          <div class="painel">
+            <div class="painel-cab"><h2>Envios do dia</h2></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Nome no comprovante</th><th class="v">Valor</th><th>Conferência</th><th></th></tr></thead>
+              <tbody id="envLinhas"></tbody>
+            </table></div>
+          </div>
+        </div>
+        <aside class="resumo"><div class="painel"><div class="painel-cab"><h2>Resumo</h2></div><div class="totais" id="envTotais"></div></div></aside>
+      </div>
+    </section>
+
+    <!-- ===== UNITV ===== -->
+    <section id="v-unitv" hidden>
+      <div class="grade">
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="painel">
+            <div class="painel-cab"><h2 id="uniFormTitulo">Nova venda UniTv</h2><span style="font-size:12px;color:var(--muted)" id="uniUnit"></span></div>
+            <div id="uniBloqueio" class="bloqueio" hidden>O caixa deste dia está fechado. Só um administrador pode alterar.</div>
+            <form class="lanc" id="uniForm" novalidate>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 110px"><label for="uniQtd">Quantidade</label><input id="uniQtd" class="valor" inputmode="numeric" placeholder="1" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 160px"><label for="uniValor">Valor total (R$)</label><input id="uniValor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+                <div class="campo"><label for="uniNome">Nome no comprovante</label><input id="uniNome" autocomplete="off"></div>
+              </div>
+              <div class="campo"><label>Forma de pagamento</label><div class="contas" id="uniContas" role="group" aria-label="Forma de pagamento"></div></div>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="uniSalvar">Lançar venda</button>
+                <button type="button" class="btn" id="uniDescartar" hidden>Descartar edição</button>
+                <span class="erro" id="uniErro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+          <div class="painel">
+            <div class="painel-cab"><h2>Vendas do dia</h2></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Nome no comprovante</th><th class="v">Qtd</th><th class="v">Unit.</th><th class="v">Valor</th><th>Comissão</th><th>Conferência</th><th></th></tr></thead>
+              <tbody id="uniLinhas"></tbody>
+            </table></div>
+          </div>
+          <div class="painel adm">
+            <div class="secao-mes"><h2 style="margin-right:auto">Comissão da atendente</h2><label for="uniMes" style="font-size:12px;color:var(--muted)">Mês</label><input type="month" id="uniMes"></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Faixa</th><th>Regra (valor unitário)</th><th class="v">Códigos</th><th class="v">Vendido</th><th>Cálculo</th><th class="v">Comissão</th></tr></thead>
+              <tbody id="uniComissao"></tbody>
+            </table></div>
+          </div>
+        </div>
+        <aside class="resumo">
+          <div class="painel"><div class="painel-cab"><h2>Estoque de códigos</h2></div><div class="totais" id="uniEstoque"></div></div>
+          <div class="painel adm">
+            <div class="painel-cab"><h2>Entrada de códigos</h2></div>
+            <form class="lanc" id="uniEntForm" novalidate>
+              <div class="linha">
+                <div class="campo"><label for="uniEntQtd">Quantidade</label><input id="uniEntQtd" inputmode="numeric" autocomplete="off"></div>
+                <div class="campo"><label for="uniEntCusto">Custo por código (R$)</label><input id="uniEntCusto" inputmode="decimal" autocomplete="off"></div>
+              </div>
+              <div class="acoes-form"><button class="btn" type="submit">Registrar entrada</button><span class="erro" id="uniEntErro" role="alert"></span></div>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== CONTAS E SALDOS ===== -->
+    <section id="v-contas" hidden>
+      <div class="grade">
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="painel" id="ccExtratoPainel" hidden>
+            <div class="painel-cab">
+              <h2 id="ccExtratoTitulo">Extrato</h2>
+              <div class="filtros"><button type="button" id="ccLancarPara">Lançar para ele</button><button type="button" id="ccFecharExtrato" class="voltar">Voltar</button></div>
+            </div>
+            <div class="totais" id="ccExtratoSaldo"></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Data</th><th>Lançamento</th><th class="v">R$</th><th class="v">US$</th><th class="v">Saldo R$</th><th class="v">Saldo US$</th><th></th></tr></thead>
+              <tbody id="ccExtrato"></tbody>
+            </table></div>
+          </div>
+          <div class="painel">
+            <div class="painel-cab">
+              <h2>Saldos</h2>
+              <div class="filtros" id="ccFiltros">
+                <button data-f="saldo" aria-pressed="true">Com saldo</button>
+                <button data-f="cliente" aria-pressed="false">Clientes</button>
+                <button data-f="fornecedor" aria-pressed="false">Fornecedores</button>
+                <button data-f="freteiro" aria-pressed="false">Freteiros</button>
+                <button data-f="todos" aria-pressed="false">Todos</button>
+              </div>
+            </div>
+            <div class="secao-mes"><input id="ccBusca" placeholder="Buscar nome" autocomplete="off" aria-label="Buscar nome" style="flex:1 1 200px"></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Nome</th><th class="v">Saldo R$</th><th class="v">Saldo US$</th><th>Último movimento</th></tr></thead>
+              <tbody id="ccSaldos"></tbody>
+            </table></div>
+            <div class="legenda">Positivo = deve a você (ou seu crédito com o fornecedor). Negativo = você deve. Clique no nome para ver o extrato.</div>
+          </div>
+        </div>
+        <aside class="resumo solto">
+          <div class="painel"><div class="painel-cab"><h2>Totais</h2></div><div class="totais" id="ccTotais"></div></div>
+          <div class="painel">
+            <div class="painel-cab"><h2 id="ccFormTitulo">Novo lançamento</h2></div>
+            <form class="lanc" id="ccForm" novalidate>
+              <div class="seg" id="ccTipos" role="group" aria-label="Tipo"></div>
+              <p class="ajuda" id="ccAjuda"></p>
+              <div class="campo"><label for="ccCp" id="ccCpLabel">Cliente / fornecedor / freteiro</label><input id="ccCp" list="ccListaCp" autocomplete="off" placeholder="Escolha um nome"></div>
+              <div class="campo" id="ccDestCampo" hidden><label for="ccDest">Para (entra o crédito)</label><input id="ccDest" list="ccListaCp" autocomplete="off" placeholder="Escolha um nome"></div>
+              <datalist id="ccListaCp"></datalist>
+              <div class="linha">
+                <div class="campo" id="ccMoedaCampo" style="flex:0 1 90px"><label for="ccMoeda">Moeda</label><select id="ccMoeda"><option value="BRL">R$</option><option value="USD">US$</option></select></div>
+                <div class="campo"><label for="ccValor" id="ccValorLabel">Valor (R$)</label><input id="ccValor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+              </div>
+              <div class="saldo-info" id="ccSaldoLinha" hidden><small class="ajuda" id="ccSaldoInfo"></small><button type="button" class="linkcp" id="ccTudo">Usar saldo inteiro</button></div>
+              <div class="campo" id="ccCotCampo" hidden><label for="ccCot">Cotação do dólar (R$ por US$)</label><input id="ccCot" class="num" inputmode="decimal" placeholder="5,40" autocomplete="off"><small class="ajuda" id="ccCotPrev"></small></div>
+              <div class="campo" id="ccContaCampo" hidden><label>Saiu de (opcional)</label><div class="contas" id="ccContas" role="group" aria-label="Saiu de"></div></div>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 150px"><label for="ccData">Data</label><input class="campo-data" id="ccData"></div>
+                <div class="campo"><label for="ccDesc">Observação</label><input id="ccDesc" autocomplete="off"></div>
+              </div>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="ccSalvar">Lançar</button>
+                <button type="button" class="btn" id="ccDescartar" hidden>Descartar edição</button>
+                <span class="erro" id="ccErro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+          <div class="painel">
+            <div class="painel-cab"><h2>Novo cadastro</h2></div>
+            <form class="lanc" id="ccNovoForm" novalidate>
+              <div class="linha">
+                <div class="campo"><label for="ccNovoNome">Nome</label><input id="ccNovoNome" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 130px"><label for="ccNovoTipo">Tipo</label><select id="ccNovoTipo"><option value="fornecedor">Fornecedor</option><option value="freteiro">Freteiro</option><option value="cliente">Cliente</option><option value="credor">Credor</option><option value="outro">Outro</option></select></div>
+              </div>
+              <div class="acoes-form"><button class="btn" type="submit">Cadastrar</button><span class="erro" id="ccNovoErro" role="alert"></span></div>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== PEDIDOS DE COMPRA ===== -->
+    <section id="v-pedidos" hidden>
+      <div class="grade">
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <!-- dados do pedido (novo / editar) -->
+          <div class="painel" id="pedFormPainel" hidden>
+            <div class="painel-cab"><h2 id="pedFormTitulo">Novo pedido</h2></div>
+            <form class="lanc" id="pedForm" novalidate>
+              <div class="linha">
+                <div class="campo"><label for="pedDesc">Descrição</label><input id="pedDesc" placeholder="Ex.: Nilda 23/09" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 150px"><label for="pedData">Data da compra</label><input class="campo-data" id="pedData"></div>
+              </div>
+              <div class="linha">
+                <div class="campo"><label for="pedForn" id="pedFornLabel">Fornecedor (paga em US$)</label><input id="pedForn" list="pedListaForn" autocomplete="off" placeholder="Escolha ou digite um nome novo"></div>
+                <div class="campo" id="pedFretCampo"><label for="pedFret">Freteiro</label><input id="pedFret" list="pedListaFret" autocomplete="off" placeholder="Escolha ou digite um nome novo"></div>
+              </div>
+              <datalist id="pedListaForn"></datalist><datalist id="pedListaFret"></datalist>
+              <label class="ajuda" style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="pedSemFret"> Sem freteiro (compra em R$, sem markup e sem comissão)</label>
+              <div class="linha">
+                <div class="campo" id="pedCambioCampo" style="flex:0 1 160px"><label for="pedCambio">Dólar da compra (R$)</label><input id="pedCambio" class="num" inputmode="decimal" placeholder="5,40" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 160px"><label for="pedPrev">Previsão de chegada</label><input class="campo-data" id="pedPrev"></div>
+                <div class="campo"><label for="pedObs">Observação</label><input id="pedObs" autocomplete="off"></div>
+              </div>
+              <p class="ajuda" id="pedFormAviso"></p>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="pedSalvar">Criar pedido</button>
+                <button type="button" class="btn" id="pedFormFechar">Fechar</button>
+                <span class="erro" id="pedErro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+
+          <!-- pedido aberto na tela -->
+          <div class="painel" id="notaPainel" hidden>
+            <div class="painel-cab">
+              <h2 id="notaTitulo" class="titulo-nota"></h2>
+              <div class="filtros"><button type="button" id="notaEditar">Editar dados</button><button type="button" id="notaFechar">Fechar</button></div>
+            </div>
+            <div class="fatos" id="notaInfo"></div>
+            <!-- importar itens da foto da nota (leitura automática) ou de texto colado -->
+            <div class="importar" id="impBox" hidden>
+              <div class="acoes-form">
+                <button type="button" class="btn prim" id="impFotoBtn">Ler itens da foto da nota</button>
+                <input type="file" id="impFoto" accept="image/*" multiple hidden>
+                <button type="button" class="btn" id="impTextoBtn">Colar texto</button>
+                <span class="ajuda">ou copie a imagem e aperte Ctrl+V aqui</span>
+              </div>
+              <div id="impTextoBox" hidden>
+                <textarea id="impTexto" rows="5" placeholder="Cole aqui as linhas da nota (nome, quantidade, preço)"></textarea>
+                <div class="acoes-form"><button type="button" class="btn" id="impTextoLer">Ler texto</button></div>
+              </div>
+              <p class="ajuda" id="impStatus" hidden></p>
+              <div id="impRevisao" hidden>
+                <div class="tabela-wrap"><table>
+                  <thead><tr><th><input type="checkbox" id="impTodos" checked aria-label="Marcar todos"></th><th>Item</th><th class="v">Qtd</th><th class="v" id="impThUnit">Unit. US$</th><th class="v" id="impThTotal">Total US$</th></tr></thead>
+                  <tbody id="impLinhas"></tbody>
+                </table></div>
+                <div class="acoes-form">
+                  <label for="impCat" style="font-size:12px;color:var(--muted)">Categoria dos itens</label>
+                  <select id="impCat" style="max-width:180px"></select>
+                  <label for="impTotal" id="impTotalLabel" style="font-size:12px;color:var(--muted)">Total da nota (US$)</label>
+                  <input id="impTotal" class="imp-in num" inputmode="decimal" placeholder="opcional" autocomplete="off" style="width:120px;text-align:right">
+                  <span class="ajuda" id="impTotalMsg"></span>
+                </div>
+                <div class="acoes-form">
+                  <button type="button" class="btn prim" id="impAdicionar">Adicionar itens</button>
+                  <button type="button" class="btn" id="impDescartar">Descartar</button>
+                  <span class="erro" id="impErro" role="alert"></span>
+                </div>
+              </div>
+            </div>
+            <form class="lanc" id="itemForm" novalidate hidden style="border-bottom:1px solid var(--line)">
+              <div class="linha">
+                <div class="campo"><label for="itemDesc" id="itemTitulo">Item</label><input id="itemDesc" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 120px"><label for="itemPreco" id="itemPrecoLabel">Preço unit. (US$)</label><input id="itemPreco" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 80px"><label for="itemQtd">Qtd</label><input id="itemQtd" class="valor" inputmode="numeric" placeholder="1" autocomplete="off"></div>
+              </div>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 180px"><label for="itemCat">Categoria</label><select id="itemCat"></select></div>
+                <div class="campo" style="flex:0 1 150px"><label for="itemMk">Markup % (opcional)</label><input id="itemMk" class="num" inputmode="decimal" placeholder="automático" autocomplete="off"></div>
+              </div>
+              <p class="ajuda" id="itemPrev"></p>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="itemSalvar">Adicionar item</button>
+                <button type="button" class="btn" id="itemDescartar" hidden>Descartar edição</button>
+                <span class="erro" id="itemErro" role="alert"></span>
+              </div>
+            </form>
+            <div class="secao-mes" id="chegadaBarra" hidden>
+              <label for="chegadaData" style="font-size:12px;color:var(--muted)">Data da chegada</label><input class="campo-data" id="chegadaData">
+              <button type="button" class="btn" id="chegadaTudo">Preencher tudo que falta</button>
+              <button type="button" class="btn prim" id="chegadaSalvar">Registrar chegada</button>
+              <span class="erro" id="chegadaErro" role="alert"></span>
+            </div>
+            <div class="secao-mes" id="bipeBarra" hidden>
+              <label for="bipe" style="font-size:12px;color:var(--muted)">Código de barras</label>
+              <input id="bipe" class="num" inputmode="numeric" autocomplete="off" placeholder="Bipe ou digite e aperte Enter" style="flex:1 1 220px">
+              <span class="ajuda" id="bipeMsg" aria-live="polite">Cada bipe soma 1 peça no item daquele código.</span>
+            </div>
+            <div class="tabela-wrap"><table>
+              <thead id="itensCab"></thead>
+              <tbody id="itensLinhas"></tbody>
+            </table></div>
+            <div class="fechar" id="notaFluxo" style="border-top:1px solid var(--line)"></div>
+          </div>
+          <!-- Bling fase 3: chegadas → entrada no estoque do Bling -->
+          <div class="painel" id="blingEstPainel" hidden>
+            <div class="painel-cab"><h2>Estoque no Bling</h2><div class="filtros"><button type="button" id="blingEstPreparar" class="btn prim">Preparar envio</button></div></div>
+            <div class="legenda" id="blingEstAviso"></div>
+            <div id="blingEstRevisao" hidden>
+              <div style="padding:12px 16px 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <label for="blingEstDeposito" style="font-size:12px;color:var(--muted)">Depósito no Bling</label>
+                <select id="blingEstDeposito" style="max-width:260px"></select>
+              </div>
+              <div class="tabela-wrap"><table>
+                <thead><tr><th>Item</th><th class="v">Qtd</th><th class="v">Custo R$</th><th class="v">Preço venda R$</th><th>Produto no Bling</th></tr></thead>
+                <tbody id="blingEstLinhas"></tbody>
+              </table></div>
+              <div class="fechar">
+                <button type="button" class="btn prim" id="blingEstEnviar">Enviar ao Bling</button>
+                <span class="erro" id="blingEstErro" role="alert"></span>
+              </div>
+            </div>
+          </div>
+          <div class="painel" id="notaMovPainel" hidden>
+            <div class="painel-cab"><h2>Movimento do pedido</h2></div>
+            <ul class="hist" id="notaMov"></ul>
+          </div>
+
+          <!-- lista -->
+          <div class="painel">
+            <div class="painel-cab">
+              <h2>Pedidos</h2>
+              <div class="filtros" id="pedFiltros">
+                <button data-f="andamento" aria-pressed="true">Em andamento</button>
+                <button data-f="aberta" aria-pressed="false">Abertos</button>
+                <button data-f="em_transito" aria-pressed="false">Em trânsito</button>
+                <button data-f="recebida" aria-pressed="false">Recebidos</button>
+                <button data-f="encerrada" aria-pressed="false">Encerrados</button>
+                <button data-f="todos" aria-pressed="false">Todos</button>
+              </div>
+            </div>
+            <div class="secao-mes"><button type="button" class="btn prim" id="pedNovo">Novo pedido</button></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Pedido</th><th>Situação</th><th>Compra</th><th>Previsão</th><th class="v">Peças</th><th class="v">Total US$</th><th class="v">Faltando</th></tr></thead>
+              <tbody id="pedLinhas"></tbody>
+            </table></div>
+          </div>
+        </div>
+
+        <aside class="resumo solto">
+          <div class="painel"><div class="painel-cab"><h2>Logística</h2></div><div class="totais" id="pedLogistica"></div></div>
+          <div class="painel" id="notaResumoPainel" hidden><div class="painel-cab"><h2>Resumo do pedido</h2></div><div class="totais" id="notaResumo"></div></div>
+          <div class="painel" id="faixasPainel" hidden>
+            <div class="painel-cab"><h2 id="faixasTitulo">Freteiros e markup</h2></div>
+            <div class="lanc" style="padding-bottom:0">
+              <div class="linha">
+                <div class="campo"><label for="faixaFret">Freteiro</label><select id="faixaFret"></select></div>
+                <div class="campo" style="flex:0 1 160px"><label for="faixaCat">Categoria</label><select id="faixaCat"></select></div>
+              </div>
+              <div class="acoes-form"><button type="button" class="btn" id="faixaNovoFret">Novo freteiro</button></div>
+            </div>
+            <div class="totais" id="faixasLista"></div>
+            <form class="lanc" id="faixaForm" novalidate style="border-top:1px solid var(--line)">
+              <div class="linha">
+                <div class="campo"><label for="faixaMin">Preço a partir de (US$)</label><input id="faixaMin" class="num" inputmode="decimal" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 80px"><label for="faixaPct">Markup %</label><input id="faixaPct" class="num" inputmode="decimal" autocomplete="off"></div>
+              </div>
+              <label class="conf"><input type="checkbox" id="faixaIncl" checked> inclui o valor exato (≥)</label>
+              <div class="acoes-form"><button class="btn" type="submit">Adicionar faixa</button><span class="erro" id="faixaErro" role="alert"></span></div>
+              <p class="ajuda">Mudar as faixas vale para itens novos. Itens já lançados guardam o markup de quando foram lançados.</p>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== FORMAS DE PAGAMENTO ===== -->
+    <section id="v-formas" hidden>
+      <div class="grade">
+        <div class="painel">
+          <div class="painel-cab"><h2>Formas de pagamento</h2><span class="ajuda">na ordem em que aparecem no caixa</span></div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Forma</th><th>Tipo</th><th>Vinculada a</th><th id="fpThErp">No Bling</th><th>Situação</th><th></th></tr></thead>
+            <tbody id="fpLinhas"></tbody>
+          </table></div>
+          <div class="legenda">Forma desativada some do caixa, mas continua no histórico e nos saldos. Nada é apagado.</div>
+        </div>
+        <aside class="resumo solto">
+          <div class="painel">
+            <div class="painel-cab"><h2 id="fpTitulo">Nova forma de pagamento</h2></div>
+            <form class="lanc" id="fpForm" novalidate>
+              <div class="linha">
+                <div class="campo"><label for="fpNome">Nome</label><input id="fpNome" autocomplete="off" placeholder="Ex.: Nubank, Pix Itaú"></div>
+                <div class="campo" style="flex:0 0 64px"><label for="fpCor">Cor</label><input id="fpCor" type="color" value="#3cb94f"></div>
+              </div>
+              <div class="campo"><label for="fpTipo">Tipo</label>
+                <select id="fpTipo">
+                  <option value="banco">Banco / Pix</option>
+                  <option value="maquininha">Maquininha (cartão)</option>
+                  <option value="dinheiro">Dinheiro</option>
+                  <option value="a_prazo">Fiado (a prazo)</option>
+                  <option value="terceiro">Conta de fornecedor</option>
+                </select>
+              </div>
+              <p class="ajuda" id="fpAjuda"></p>
+              <div class="campo" id="fpCpCampo" hidden><label for="fpCp" id="fpCpLabel">Fornecedor</label><input id="fpCp" list="fpListaCp" autocomplete="off" placeholder="Escolha ou digite um nome novo"><datalist id="fpListaCp"></datalist></div>
+              <div class="campo"><label for="fpBling" id="fpBlingLabel">Nome no Bling (se for diferente)</label><input id="fpBling" autocomplete="off" placeholder="Ex.: PENDENTE, Sicred"></div>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="fpSalvar">Adicionar</button>
+                <button type="button" class="btn" id="fpDescartar" hidden>Descartar edição</button>
+                <span class="erro" id="fpErro" role="alert"></span>
+              </div>
+            </form>
+          </div>
+          <div class="painel" id="blingConexaoPainel">
+            <div class="painel-cab"><h2>Conexão com o Bling</h2></div>
+            <div class="fechar">
+              <p id="blingStatus">Verificando…</p>
+              <button type="button" class="btn prim" id="blingConectar">Conectar ao Bling</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== HISTÓRICO ===== -->
+    <section id="v-historico" hidden>
+      <div class="painel">
+        <div class="painel-cab"><h2>Histórico de alterações</h2><span style="font-size:12px;color:var(--muted)">últimas 200</span></div>
+        <ul class="hist" id="hist"></ul>
+      </div>
+    </section>
+
+    <section id="v-outro" hidden><div class="painel"><div class="placeholder" id="placeholder"></div></div></section>
+  </main>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
