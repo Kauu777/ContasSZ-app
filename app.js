@@ -429,9 +429,13 @@ function render() {
 function limparTudo() { limparForm(); limparEnv(); limparUni(); limparCC(); limparItem(); limparFp(); st.cancelando = null; }
 
 // helpers de linha (conferência / ações), usados nas três listas
-// cor do OK por quem conferiu: Kauã roxo; Flavio e os demais no verde padrão
+// cor do OK por quem conferiu: Kauã roxo; Ana ciano; Flavio e os demais no verde padrão
 const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const classeConf = l => l.conferido && semAcento(nomeUsuario(l.conferido_por)).startsWith('kaua') ? 'por-kaua' : '';
+const classeConf = l => {
+  if (!l.conferido) return '';
+  const n = semAcento(nomeUsuario(l.conferido_por));
+  return n.startsWith('kaua') ? 'por-kaua' : n === 'ana' || n.startsWith('ana ') ? 'por-ana' : '';
+};
 function celConf(l) {
   if (l.cancelado) return `<span class="pill canc">cancelado</span>`;
   const cls = classeConf(l);
