@@ -35,9 +35,14 @@ function aplicarLoja() {
   $('marcaLogo').src = ehZen() ? 'img/logo-zen.webp' : 'img/logo-storys.png';
   $('marcaLogo').alt = LOJAS[EMPRESA] || '';
   $('marcaEmpresa').textContent = LOJAS[EMPRESA] || '';
+  // categorias dos itens do pedido de compra mudam com a loja
+  if ($('itemCat')) { $('itemCat').innerHTML = opcoesCat(catPadrao()); $('impCat').innerHTML = opcoesCat(catPadrao()); st.faixaCat = null; }
 }
-const CATEGORIAS = { perfume: 'Perfume', grife: 'Perfume de grife', nicho: 'Perfume nicho', cosmetico: 'Cosmético' };
-const opcoesCat = sel => Object.entries(CATEGORIAS).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
+// nomes de todas as categorias (para mostrar itens antigos); cada loja escolhe só as suas
+const CATEGORIAS = { perfume: 'Perfume', grife: 'Perfume de grife', nicho: 'Perfume nicho', cosmetico: 'Cosmético', celular: 'Celular' };
+const catsDaLoja = () => ehStorys() ? ['celular'] : ['perfume', 'grife', 'nicho', 'cosmetico'];
+const catPadrao = () => catsDaLoja()[0];
+const opcoesCat = sel => catsDaLoja().map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${CATEGORIAS[k]}</option>`).join('');
 const COM = Object.assign({ VALOR_POR_CODIGO: 1, VALOR_UNITARIO_ESPECIAL: 30, VALOR_POR_CODIGO_ESPECIAL: 2 }, CFG.COMISSAO_UNITV || {});
 const $ = id => document.getElementById(id);
 
@@ -60,10 +65,17 @@ const TIPOS_CC = [
   { id: 'pedido_fornecedor',     nome: 'Pedido com crédito',  ajuda: 'Usou o crédito guardado no fornecedor num pedido. O crédito diminui.' },
   { id: 'transferencia_credito', nome: 'Transferência',       ajuda: 'Passa crédito de um fornecedor para outro, na mesma moeda.' },
   { id: 'fechamento_cambio',     nome: 'Fechar dólar',        ajuda: 'Converte crédito em reais para dólar no mesmo fornecedor, pela cotação combinada.' },
+  { id: 'cambio_usd',            nome: 'Dólar → Real',        ajuda: 'Converte crédito em dólar para reais no mesmo fornecedor, pela cotação combinada.' },
   { id: 'ajuste_a_favor',        nome: 'Ajuste +',            ajuda: 'Correção: ele passa a dever mais.' },
   { id: 'ajuste_contra',         nome: 'Ajuste −',            ajuda: 'Correção: ele passa a dever menos.' },
 ];
 const ccTipoPor = id => TIPOS_CC.find(t => t.id === id);
+// "Dólar → Real" é o mesmo lançamento fechamento_cambio, só que com moeda USD (migração 024).
+// Marcando "passar dívida", vira cambio_divida (sinais invertidos, migração 025).
+const ehCambio = t => t === 'fechamento_cambio' || t === 'cambio_usd';
+const moedaCambio = t => t === 'cambio_usd' ? 'USD' : 'BRL';
+const ehLancCambio = l => l.tipo === 'fechamento_cambio' || l.tipo === 'cambio_divida';
+const ccTipoDe = l => ehLancCambio(l) ? (l.moeda === 'USD' ? 'cambio_usd' : 'fechamento_cambio') : l.tipo;
 
 // ---------- utilidades ----------
 const brl = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -226,12 +238,14 @@ async function carregarCadastros() {
   // todas as formas (as desativadas também, para os lançamentos antigos mostrarem o nome);
   // nas listas de escolha só entram as ativas
   // tudo junto (em paralelo): cada consulta em fila custava uma ida e volta ao servidor
-  const [contas, cps, tipos, prods] = await Promise.all([
+  const [contas, cps, tipos, prods, comUni] = await Promise.all([
     q(sb.from('contas').select('*').in('empresa_id', empresasSaldo()).order('ordem').order('id')),
     q(sb.from('contrapartes').select('id,nome,tipo').eq('ativo', true).order('nome')),
     q(sb.from('tipos_lancamento').select('codigo,descricao')),
     q(sb.from('produtos').select('id,nome').eq('empresa_id', EMPRESA).eq('codigo', 'UNITV')),
+    q(sb.from('comissao_unitv').select('*').eq('empresa_id', EMPRESA).order('desde')).catch(() => []),
   ]);
+  st.comUni = comUni;
   // st.contas = formas da loja aberta (caixa); st.contasGrupo = também as da outra loja da Zen (nomes no extrato)
   st.contasGrupo = contas; st.contas = contas.filter(c => c.empresa_id === EMPRESA); st.contrapartes = cps;
   st.tipos = Object.fromEntries(tipos.map(t => [t.codigo, t.descricao]));
@@ -279,7 +293,7 @@ async function carregar() {
     if (ehAdmin()) {
       const [a, m] = st.uniMes.split('-').map(Number);
       const ini = `${st.uniMes}-01`, fim = m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, '0')}-01`;
-      t.push(q(sb.from('unitv_vendas').select('quantidade,valor,faixa_comissao')
+      t.push(q(sb.from('unitv_vendas').select('data,quantidade,valor,faixa_comissao')
         .eq('empresa_id', EMPRESA).eq('cancelado', false).gte('data', ini).lt('data', fim)).then(r => { st.comissao = r; }));
     } else st.comissao = [];
   }
@@ -429,13 +443,9 @@ function render() {
 function limparTudo() { limparForm(); limparEnv(); limparUni(); limparCC(); limparItem(); limparFp(); st.cancelando = null; }
 
 // helpers de linha (conferência / ações), usados nas três listas
-// cor do OK por quem conferiu: Kauã roxo; Ana ciano; Flavio e os demais no verde padrão
+// cor do OK por quem conferiu: Kauã roxo; Flavio e os demais no verde padrão
 const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const classeConf = l => {
-  if (!l.conferido) return '';
-  const n = semAcento(nomeUsuario(l.conferido_por));
-  return n.startsWith('kaua') ? 'por-kaua' : n === 'ana' || n.startsWith('ana ') ? 'por-ana' : '';
-};
+const classeConf = l => l.conferido && semAcento(nomeUsuario(l.conferido_por)).startsWith('kaua') ? 'por-kaua' : '';
 function celConf(l) {
   if (l.cancelado) return `<span class="pill canc">cancelado</span>`;
   const cls = classeConf(l);
@@ -728,22 +738,32 @@ $('fechar').addEventListener('click', async e => {
 // =====================================================================
 // ENVIOS DO GUGA
 // =====================================================================
-function limparEnv() { $('envValor').value = ''; $('envNome').value = ''; $('envErro').textContent = ''; st.envEditando = null; }
+function limparEnv() { $('envValor').value = ''; $('envNome').value = ''; $('envErro').textContent = ''; st.envEditando = null; st.envDestino = null; }
+// fornecedores que podem receber o envio do Guga (Liz vem marcada)
+function opcoesDestino() {
+  const liz = cpPorNome('Liz'), atual = st.envDestino ?? $('envDestino').value ?? '';
+  const forn = st.contrapartes.filter(c => c.tipo === 'fornecedor');
+  const sel = forn.some(c => String(c.id) === String(atual)) ? String(atual) : String(liz?.id ?? forn[0]?.id ?? '');
+  $('envDestino').innerHTML = forn.map(c => `<option value="${c.id}" ${String(c.id) === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+}
 function renderEnvios() {
   const bloq = !!st.fechado && !ehAdmin();
   $('envForm').hidden = bloq || papel() === 'conferente'; $('envBloqueio').hidden = !bloq;
   $('envFormTitulo').textContent = st.envEditando ? `Corrigindo envio #${st.envEditando}` : 'Novo envio';
   $('envSalvar').textContent = st.envEditando ? 'Salvar correção' : 'Lançar envio';
   $('envDescartar').hidden = !st.envEditando;
+  opcoesDestino();
   $('envLinhas').innerHTML = st.envios.length ? st.envios.map(l => `<tr class="${l.cancelado ? 'cancelado' : ''}">
       <td class="desc">${esc(l.descricao || '')}<small>${esc(nomeUsuario(l.criado_por))} ${hora(l.criado_em)}</small></td>
+      <td>${esc(cpPor(l.contraparte_destino_id)?.nome || '?')}</td>
       <td class="v">${brl(l.valor)}</td><td>${celConf(l)}</td><td class="acts">${celAcoes(l)}</td></tr>`).join('')
-    : `<tr><td colspan="4" class="vazio">Nenhum envio do Guga neste dia ainda.</td></tr>`;
+    : `<tr><td colspan="5" class="vazio">Nenhum envio do Guga neste dia ainda.</td></tr>`;
   const vivos = st.envios.filter(l => !l.cancelado);
   const total = vivos.reduce((s, l) => s + Number(l.valor), 0), naoConf = vivos.filter(l => !l.conferido).length;
   let h = `<div class="tl total" style="border-top:0;margin-top:0;padding-top:6px"><span>Envio do dia</span><span class="num">${brl(total)}</span></div>
     <div class="tl sub"><span>Comprovantes</span><span class="num">${vivos.length}</span></div>
-    <div class="tl sub"><span>Não conferidos</span><span class="num ${naoConf ? 'neg' : ''}">${naoConf}</span></div>`;
+    <div class="tl sub"><span>Não conferidos</span><span class="num ${naoConf ? 'neg' : ''}">${naoConf}</span></div>
+    ${naoConf ? `<p style="margin:6px 0 0;font-size:12px;color:var(--muted)">Envio sem OK ainda não entra no saldo do Guga nem do fornecedor.</p>` : ''}`;
   if (st.saldoGuga !== null) h += `<div class="tl" style="margin-top:8px"><span>Saldo do Guga</span><span class="num ${st.saldoGuga < 0 ? 'neg' : ''}">${brl(st.saldoGuga)}</span></div>
     <p style="margin:6px 0 0;font-size:12px;color:var(--muted)">${st.saldoGuga < 0 ? 'Ele tem crédito com você.' : st.saldoGuga > 0 ? 'Ele deve para você.' : 'Zerado.'}</p>`;
   $('envTotais').innerHTML = h;
@@ -753,23 +773,25 @@ $('envForm').addEventListener('submit', async e => {
   const valor = parseValor($('envValor').value), nome = $('envNome').value.trim();
   if (!(valor > 0)) { $('envErro').textContent = 'Informe um valor maior que zero.'; return; }
   if (!nome) { $('envErro').textContent = 'Escreva o nome que aparece no comprovante.'; return; }
-  const guga = cpPorNome('Guga'), liz = cpPorNome('Liz');
-  if (!guga || !liz) { $('envErro').textContent = 'Cadastre as contrapartes "Guga" e "Liz" no banco.'; return; }
+  const guga = cpPorNome('Guga'), destino = cpPor(Number($('envDestino').value));
+  if (!guga) { $('envErro').textContent = 'Cadastre a contraparte "Guga" no banco.'; return; }
+  if (!destino) { $('envErro').textContent = 'Escolha em qual fornecedor o Guga pagou.'; return; }
   try {
     if (st.envEditando) {
-      await q(sb.from('lancamentos').update({ valor, descricao: nome }).eq('id', st.envEditando));
+      await q(sb.from('lancamentos').update({ valor, descricao: nome, contraparte_destino_id: destino.id }).eq('id', st.envEditando));
       toast(`Envio #${st.envEditando} corrigido. A alteração ficou no histórico.`);
     } else {
-      await q(sb.from('lancamentos').insert({ empresa_id: EMPRESA, data: st.dia, tipo: 'intermediacao', contraparte_id: guga.id, contraparte_destino_id: liz.id, valor, descricao: nome }));
-      toast(`Envio de ${brl(valor)} lançado.`);
+      await q(sb.from('lancamentos').insert({ empresa_id: EMPRESA, data: st.dia, tipo: 'intermediacao', contraparte_id: guga.id, contraparte_destino_id: destino.id, valor, descricao: nome }));
+      toast(`Envio de ${brl(valor)} para ${destino.nome} lançado. Entra no saldo depois do OK.`);
     }
     limparEnv(); await mostrar(); $('envValor').focus();
   } catch (err) { $('envErro').textContent = msgErro(err); }
 });
 $('envDescartar').addEventListener('click', () => { limparEnv(); render(); });
+$('envDestino').addEventListener('change', e => { st.envDestino = Number(e.target.value); });
 $('envLinhas').addEventListener('change', conferirLista);
 $('envLinhas').addEventListener('click', e => acoesLista(e, st.envios, l => {
-  st.envEditando = l.id; $('envValor').value = paraCampo(l.valor); $('envNome').value = l.descricao || ''; render(); $('envValor').focus();
+  st.envEditando = l.id; st.envDestino = l.contraparte_destino_id; $('envValor').value = paraCampo(l.valor); $('envNome').value = l.descricao || ''; render(); $('envValor').focus();
 }, renderEnvios));
 
 // =====================================================================
@@ -778,15 +800,26 @@ $('envLinhas').addEventListener('click', e => acoesLista(e, st.envios, l => {
 function faixaDe(unit) { return st.faixas.find(f => unit > Number(f.unit_acima_de) && unit <= Number(f.unit_ate)); }
 // Comissão da atendente (valores no config.js): só vendas dentro de uma faixa (mensal/anual);
 // R$ VALOR_POR_CODIGO por código, ou R$ VALOR_POR_CODIGO_ESPECIAL quando o unitário é exatamente VALOR_UNITARIO_ESPECIAL.
-function ehEspecial(qtd, valor) { return Math.round(Number(valor) * 100) === Math.round(Number(COM.VALOR_UNITARIO_ESPECIAL) * qtd * 100); }
-function comissaoVenda(qtd, valor, temFaixa) {
+// Valores da comissão vêm do banco (comissao_unitv, migração 022): vale a linha mais recente com `desde` <= data da venda;
+// sem nada no banco, usa os valores do config.js.
+function comPara(data) {
+  const r = (st.comUni || []).filter(x => x.desde <= (data || hojeISO())).pop();
+  return r ? { VALOR_POR_CODIGO: Number(r.valor_por_codigo), VALOR_UNITARIO_ESPECIAL: r.valor_unitario_especial == null ? null : Number(r.valor_unitario_especial),
+    VALOR_POR_CODIGO_ESPECIAL: r.valor_por_codigo_especial == null ? null : Number(r.valor_por_codigo_especial), desde: r.desde } : COM;
+}
+function ehEspecial(qtd, valor, c = COM) {
+  return c.VALOR_UNITARIO_ESPECIAL != null && c.VALOR_POR_CODIGO_ESPECIAL != null
+    && Math.round(Number(valor) * 100) === Math.round(Number(c.VALOR_UNITARIO_ESPECIAL) * qtd * 100);
+}
+function comissaoVenda(qtd, valor, temFaixa, data) {
   if (!temFaixa || !(qtd > 0)) return 0;
-  return qtd * Number(ehEspecial(qtd, valor) ? COM.VALOR_POR_CODIGO_ESPECIAL : COM.VALOR_POR_CODIGO);
+  const c = comPara(data);
+  return qtd * Number(ehEspecial(qtd, valor, c) ? c.VALOR_POR_CODIGO_ESPECIAL : c.VALOR_POR_CODIGO);
 }
 function limparUni() { ['uniQtd', 'uniValor', 'uniNome'].forEach(id => $(id).value = ''); $('uniErro').textContent = ''; st.uniEditando = null; atualizarUnit(); }
 function atualizarUnit() {
   const qtd = parseInt($('uniQtd').value, 10), v = parseValor($('uniValor').value);
-  if (qtd > 0 && v > 0) { const u = v / qtd, f = faixaDe(u); $('uniUnit').textContent = `${brl(u)} por código · ${f ? `${f.nome.toLowerCase()}, comissão ${brl(comissaoVenda(qtd, v, true))}` : 'sem comissão'}`; }
+  if (qtd > 0 && v > 0) { const u = v / qtd, f = faixaDe(u); $('uniUnit').textContent = `${brl(u)} por código · ${f ? `${f.nome.toLowerCase()}, comissão ${brl(comissaoVenda(qtd, v, true, st.dia))}` : 'sem comissão'}`; }
   else $('uniUnit').textContent = '';
 }
 $('uniQtd').addEventListener('input', atualizarUnit);
@@ -803,7 +836,7 @@ function renderUnitv() {
 
   $('uniLinhas').innerHTML = st.uni.length ? st.uni.map(l => {
     const c = contaPor(l.conta_id);
-    const faixa = l.faixa_comissao ? `<span class="pill faixa">${esc(l.faixa_comissao)} · ${brl(comissaoVenda(l.quantidade, l.valor, true))}</span>` : `<span class="pill semcom">sem comissão</span>`;
+    const faixa = l.faixa_comissao ? `<span class="pill faixa">${esc(l.faixa_comissao)} · ${brl(comissaoVenda(l.quantidade, l.valor, true, l.data))}</span>` : `<span class="pill semcom">sem comissão</span>`;
     return `<tr class="${l.cancelado ? 'cancelado' : ''}">
       <td class="desc">${esc(l.descricao || '')}<small>${esc([c && c.nome !== 'UniTv' ? c.nome : '', nomeUsuario(l.criado_por) + ' ' + hora(l.criado_em)].filter(Boolean).join(' · '))}</small></td>
       <td class="v">${l.quantidade}</td><td class="v">${brl(l.valor_unitario)}</td><td class="v">${brl(l.valor)}</td>
@@ -823,15 +856,25 @@ function renderUnitv() {
     const linhas = st.faixas.map(f => {
       const vs = st.comissao.filter(x => x.faixa_comissao === f.nome);
       const cod = vs.reduce((t, x) => t + x.quantidade, 0);
-      const esp = vs.filter(x => ehEspecial(x.quantidade, x.valor)).reduce((t, x) => t + x.quantidade, 0);
-      const com = vs.reduce((t, x) => t + comissaoVenda(x.quantidade, x.valor, true), 0);
-      return { f, cod, esp, vendido: vs.reduce((t, x) => t + Number(x.valor), 0), com };
+      const com = vs.reduce((t, x) => t + comissaoVenda(x.quantidade, x.valor, true, x.data), 0);
+      // cálculo: códigos agrupados pelo valor pago por código (normal/especial, e valores que mudaram no mês)
+      const grupos = new Map();
+      for (const x of vs) {
+        const c = comPara(x.data), esp = ehEspecial(x.quantidade, x.valor, c);
+        const v = Number(esp ? c.VALOR_POR_CODIGO_ESPECIAL : c.VALOR_POR_CODIGO);
+        const k = (esp ? c.VALOR_UNITARIO_ESPECIAL : '') + '|' + v;
+        const g = grupos.get(k) || { esp: esp ? c.VALOR_UNITARIO_ESPECIAL : null, v, n: 0 };
+        g.n += x.quantidade; grupos.set(k, g);
+      }
+      const calc = [...grupos.values()].map(g => `${g.n}${g.esp != null ? ` a ${brl(g.esp)}` : ''} × ${brl(g.v)}`).join('<br>') || '—';
+      return { f, cod, calc, vendido: vs.reduce((t, x) => t + Number(x.valor), 0), com };
     });
     $('uniComissao').innerHTML = linhas.map(r => `<tr><td>${esc(r.f.nome)}</td><td>acima de ${brl(r.f.unit_acima_de)} até ${brl(r.f.unit_ate)}</td>
         <td class="v">${r.cod}</td><td class="v">${brl(r.vendido)}</td>
-        <td>${r.esp ? `${r.esp} a ${brl(COM.VALOR_UNITARIO_ESPECIAL)} × ${brl(COM.VALOR_POR_CODIGO_ESPECIAL)}<br>` : ''}${r.cod - r.esp} × ${brl(COM.VALOR_POR_CODIGO)}</td>
+        <td>${r.calc}</td>
         <td class="v">${brl(r.com)}</td></tr>`).join('')
       + `<tr><td colspan="5"><b>Total a pagar no mês</b></td><td class="v"><b>${brl(linhas.reduce((t, r) => t + r.com, 0))}</b></td></tr>`;
+    renderValoresCom();
   }
 }
 $('uniContas').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st.uniConta = +b.dataset.c; renderUnitv(); });
@@ -861,6 +904,37 @@ $('uniLinhas').addEventListener('click', e => acoesLista(e, st.uni, l => {
   atualizarUnit(); render(); $('uniQtd').focus();
 }, renderUnitv));
 $('uniMes').addEventListener('change', e => { if (e.target.value) { st.uniMes = e.target.value; mostrar(); } });
+
+// Valores da comissão (só admin): cada mudança vale a partir de uma data; meses anteriores mantêm o valor antigo
+function renderValoresCom() {
+  const c = comPara(hojeISO());
+  if (!st.comEditando) {
+    $('comValor').value = paraCampo(c.VALOR_POR_CODIGO);
+    $('comUnitEsp').value = c.VALOR_UNITARIO_ESPECIAL != null ? paraCampo(c.VALOR_UNITARIO_ESPECIAL) : '';
+    $('comValorEsp').value = c.VALOR_POR_CODIGO_ESPECIAL != null ? paraCampo(c.VALOR_POR_CODIGO_ESPECIAL) : '';
+    if (!$('comDesde').value) $('comDesde').value = hojeISO().slice(0, 8) + '01';
+  }
+  const hist = [...(st.comUni || [])].reverse();
+  $('comHist').innerHTML = hist.length ? hist.map(r => `<div class="tl sub"><span>${r.desde <= '2000-12-31' ? 'Desde o início' : 'A partir de ' + dataBR(r.desde)}</span>
+      <span class="num">${brl(r.valor_por_codigo)}/código${r.valor_unitario_especial != null && r.valor_por_codigo_especial != null ? ` · ${brl(r.valor_por_codigo_especial)} se unit. ${brl(r.valor_unitario_especial)}` : ''}</span></div>`).join('')
+    : '<p style="font-size:12px;color:var(--muted)">Usando os valores do config.js.</p>';
+}
+['comValor', 'comUnitEsp', 'comValorEsp', 'comDesde'].forEach(id => $(id).addEventListener('input', () => { st.comEditando = true; }));
+$('comForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const valor = parseValor($('comValor').value), desde = $('comDesde').value;
+  const unitEsp = $('comUnitEsp').value.trim() ? parseValor($('comUnitEsp').value) : null;
+  const valorEsp = $('comValorEsp').value.trim() ? parseValor($('comValorEsp').value) : null;
+  if (!(valor >= 0)) { $('comErro').textContent = 'Informe o valor por código.'; return; }
+  if ((unitEsp == null) !== (valorEsp == null) || (unitEsp != null && !(unitEsp > 0 && valorEsp >= 0))) { $('comErro').textContent = 'Preencha os dois campos do valor especial, ou deixe os dois vazios.'; return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) { $('comErro').textContent = 'Informe a partir de quando vale.'; return; }
+  try {
+    await q(sb.from('comissao_unitv').upsert({ empresa_id: EMPRESA, desde, valor_por_codigo: valor, valor_unitario_especial: unitEsp, valor_por_codigo_especial: valorEsp }, { onConflict: 'empresa_id,desde' }));
+    st.comUni = await q(sb.from('comissao_unitv').select('*').eq('empresa_id', EMPRESA).order('desde'));
+    st.comEditando = false; $('comErro').textContent = '';
+    toast(`Comissão atualizada a partir de ${dataBR(desde)}.`); render();
+  } catch (err) { $('comErro').textContent = msgErro(err); }
+});
 $('uniEntForm').addEventListener('submit', async e => {
   e.preventDefault();
   const qtd = parseInt($('uniEntQtd').value, 10), custo = parseValor($('uniEntCusto').value);
@@ -916,8 +990,9 @@ function renderSaldos() {
   $('ccTotais').innerHTML = bloco('BRL', 'Líquido em reais') + bloco('USD', 'Líquido em dólar');
 }
 
-// Venda do Bling só entra no saldo depois que o admin confere (mesma regra da view `saldos`, migração 006)
-const contaNoSaldo = l => !l.cancelado && !(deErp(l) && !l.conferido);
+// Venda do Bling/GestãoClick e envio do Guga (intermediação) só entram no saldo depois que o admin confere
+// (mesma regra da view `saldos`, migrações 006 e 021)
+const contaNoSaldo = l => !l.cancelado && !((deErp(l) || l.tipo === 'intermediacao') && !l.conferido);
 // Quanto um lançamento mexe no saldo da contraparte `id`, em cada moeda.
 // Ela pode estar dos dois lados (fechamento de dólar: sai R$ e entra US$ no mesmo fornecedor).
 function efeitoPara(l, id) {
@@ -928,14 +1003,15 @@ function efeitoPara(l, id) {
 }
 function nomeTipo(l) {
   if (l.tipo === 'venda') return contaPor(l.conta_id)?.tipo === 'terceiro' ? `Venda paga na conta de ${contaPor(l.conta_id).nome}` : 'Venda fiado';
-  return ccTipoPor(l.tipo)?.nome || st.tipos[l.tipo] || l.tipo;
+  const n = ccTipoPor(ccTipoDe(l))?.nome;
+  return n ? n + (l.tipo === 'cambio_divida' ? ' (dívida)' : '') : st.tipos[l.tipo] || l.tipo;
 }
 function subExtrato(l) {
   const nome = id => cpPor(id)?.nome || '?';
   return [
     l.descricao,
     ['intermediacao', 'transferencia_credito'].includes(l.tipo) ? `${nome(l.contraparte_id)} → ${nome(l.contraparte_destino_id)}` : '',
-    l.tipo === 'fechamento_cambio' ? `${brl(l.valor)} ÷ ${paraCampo(l.cotacao)} = ${usd(l.valor_destino)}` : '',
+    ehLancCambio(l) ? (l.moeda === 'USD' ? `${usd(l.valor)} × ${paraCampo(l.cotacao)} = ${brl(l.valor_destino)}` : `${brl(l.valor)} ÷ ${paraCampo(l.cotacao)} = ${usd(l.valor_destino)}`) : '',
     l.conta_id && l.tipo !== 'venda' ? contaPor(l.conta_id)?.nome : '',
     l.origem === 'nota' && l.quantidade ? `${l.quantidade} peça(s)` : '',
     l.numero_pedido ? 'ped. ' + l.numero_pedido : '',
@@ -961,7 +1037,7 @@ function renderExtrato() {
     return { l, d, s: { BRL: ac.BRL / 100, USD: ac.USD / 100 } };
   }).reverse();
   $('ccExtrato').innerHTML = linhas.length ? linhas.map(({ l, d, s }) => {
-    const editavel = ccTipoPor(l.tipo) && l.origem === 'manual';
+    const editavel = ccTipoPor(ccTipoDe(l)) && l.origem === 'manual';
     const acts = editavel || l.cancelado ? celAcoes(l) : `<small style="color:var(--muted)">${l.origem === 'nota' ? 'automático (pedido)' : 'corrigir pelo caixa'}</small>`;
     const aguardando = !l.cancelado && !contaNoSaldo(l);
     return `<tr class="${l.cancelado ? 'cancelado' : ''}" ${aguardando ? 'style="opacity:.6"' : ''}>
@@ -976,14 +1052,15 @@ function renderExtrato() {
 }
 
 function renderCCForm() {
-  const t = st.ccTipo, transf = t === 'transferencia_credito', cambio = t === 'fechamento_cambio';
+  const t = st.ccTipo, transf = t === 'transferencia_credito', cambio = ehCambio(t);
   $('ccTipos').innerHTML = TIPOS_CC.map(x => `<button type="button" data-t="${x.id}" aria-pressed="${t === x.id}">${x.nome}</button>`).join('');
   $('ccAjuda').textContent = ccTipoPor(t).ajuda;
   $('ccCpLabel').textContent = transf ? 'De (sai o crédito)' : cambio ? 'Fornecedor' : 'Cliente / fornecedor / freteiro';
   $('ccDestCampo').hidden = !transf;
   $('ccCotCampo').hidden = !cambio;
   $('ccMoedaCampo').hidden = cambio;
-  const moeda = cambio ? 'BRL' : $('ccMoeda').value;
+  $('ccDividaCampo').hidden = !cambio;
+  const moeda = cambio ? moedaCambio(t) : $('ccMoeda').value;
   $('ccValorLabel').textContent = `Valor (${moeda === 'USD' ? 'US$' : 'R$'})`;
   $('ccContaCampo').hidden = !(t === 'pagamento_enviado' && moeda === 'BRL');
   $('ccContas').innerHTML = st.contas.filter(c => c.ativo && contaReal(c) && c.nome !== 'UniTv').map(c =>
@@ -998,15 +1075,15 @@ function renderCCForm() {
 }
 // Fechar dólar / transferência / pedido com crédito: mostra o saldo de quem sai o crédito
 // e oferece "Usar saldo inteiro".
-const TIPOS_SALDO_INTEIRO = ['fechamento_cambio', 'transferencia_credito', 'pedido_fornecedor'];
+const TIPOS_SALDO_INTEIRO = ['fechamento_cambio', 'cambio_usd', 'transferencia_credito', 'pedido_fornecedor'];
 function saldoDisponivel() {
   const cp = cpPorNome($('ccCp').value);
   if (!cp) return null;
-  const moeda = st.ccTipo === 'fechamento_cambio' ? 'BRL' : $('ccMoeda').value;
+  const moeda = ehCambio(st.ccTipo) ? moedaCambio(st.ccTipo) : $('ccMoeda').value;
   let v = Number(linhasSaldo().find(r => r.id === cp.id)?.[moeda] || 0);
   // corrigindo: o próprio lançamento já tirou do saldo; devolve para calcular o disponível
   const orig = st.ccEditando && st.extrato.find(l => l.id === st.ccEditando);
-  if (orig && !orig.cancelado && orig.contraparte_id === cp.id && orig.moeda === moeda && orig.efeito_saldo === -1) v += Number(orig.valor);
+  if (orig && !orig.cancelado && orig.contraparte_id === cp.id && orig.moeda === moeda && orig.efeito_saldo) v -= Number(orig.valor) * orig.efeito_saldo;
   return { cp, moeda, v: Math.round(v * 100) / 100 };
 }
 function atualizarSaldoInfo() {
@@ -1015,29 +1092,35 @@ function atualizarSaldoInfo() {
   $('ccSaldoLinha').hidden = !s;
   if (!s) return;
   $('ccSaldoInfo').textContent = `Saldo de ${s.cp.nome}: ${moedaFmt(s.v, s.moeda)}`;
-  $('ccTudo').disabled = !(s.v > 0);
+  // no câmbio, saldo negativo (a loja deve) também serve: vira "passar dívida"
+  $('ccTudo').disabled = ehCambio(st.ccTipo) ? !centavos(s.v) : !(s.v > 0);
 }
 $('ccTudo').addEventListener('click', () => {
   const s = saldoDisponivel();
-  if (!s || !(s.v > 0)) { $('ccErro').textContent = 'Não há saldo positivo para usar.'; return; }
-  $('ccValor').value = paraCampo(s.v.toFixed(2)); $('ccErro').textContent = '';
+  const cambio = ehCambio(st.ccTipo);
+  if (!s || !(cambio ? centavos(s.v) : s.v > 0)) { $('ccErro').textContent = cambio ? 'Não há saldo para converter.' : 'Não há saldo positivo para usar.'; return; }
+  if (cambio) $('ccDivida').checked = s.v < 0;
+  $('ccValor').value = paraCampo(Math.abs(s.v).toFixed(2)); $('ccErro').textContent = '';
   atualizarCotacao(); $('ccValor').focus();
 });
 $('ccCp').addEventListener('input', atualizarSaldoInfo);
 function atualizarCotacao() {
   const v = parseValor($('ccValor').value), c = parseValor($('ccCot').value);
-  $('ccCotPrev').textContent = v > 0 && c > 0 ? `${brl(v)} viram ${usd(Math.round(v / c * 100) / 100)}` : '';
+  const [de, para] = st.ccTipo === 'cambio_usd' ? [usd(v), brl(Math.round(v * c * 100) / 100)] : [brl(v), usd(Math.round(v / c * 100) / 100)];
+  $('ccCotPrev').textContent = !(v > 0 && c > 0) ? ''
+    : $('ccDivida').checked ? `Dívida de ${de} vira dívida de ${para}` : `${de} viram ${para}`;
 }
 function limparCC() {
   ['ccCp', 'ccDest', 'ccValor', 'ccCot', 'ccDesc'].forEach(id => $(id).value = '');
-  $('ccMoeda').value = 'BRL'; porData('ccData', hojeISO()); $('ccErro').textContent = '';
+  $('ccMoeda').value = 'BRL'; $('ccDivida').checked = false; porData('ccData', hojeISO()); $('ccErro').textContent = '';
   st.ccEditando = null; st.ccConta = null;
 }
 function editarCC(l) {
-  st.ccEditando = l.id; st.ccTipo = l.tipo; st.ccConta = l.conta_id;
+  st.ccEditando = l.id; st.ccTipo = ccTipoDe(l); st.ccConta = l.conta_id;
   $('ccCp').value = cpPor(l.contraparte_id)?.nome || '';
   $('ccDest').value = l.tipo === 'transferencia_credito' ? (cpPor(l.contraparte_destino_id)?.nome || '') : '';
   $('ccMoeda').value = l.moeda; $('ccValor').value = paraCampo(l.valor); $('ccCot').value = paraCampo(l.cotacao);
+  $('ccDivida').checked = l.tipo === 'cambio_divida';
   porData('ccData', l.data); $('ccDesc').value = l.descricao || ''; $('ccErro').textContent = '';
   renderCCForm(); $('ccForm').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('ccValor').focus({ preventScroll: true });
 }
@@ -1050,6 +1133,7 @@ $('ccContas').addEventListener('click', e => {
 });
 $('ccValor').addEventListener('input', atualizarCotacao);
 $('ccCot').addEventListener('input', atualizarCotacao);
+$('ccDivida').addEventListener('change', atualizarCotacao);
 $('ccDescartar').addEventListener('click', () => { limparCC(); renderCCForm(); });
 $('ccFiltros').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; st.ccFiltro = b.dataset.f;
@@ -1073,7 +1157,7 @@ $('ccForm').addEventListener('submit', async e => {
   e.preventDefault();
   const erro = m => { $('ccErro').textContent = m; };
   erro('');
-  const t = st.ccTipo, transf = t === 'transferencia_credito', cambio = t === 'fechamento_cambio';
+  const t = st.ccTipo, transf = t === 'transferencia_credito', cambio = ehCambio(t);
   const valor = parseValor($('ccValor').value);
   if (!(valor > 0)) return erro('Informe um valor maior que zero.');
   const nomeCp = $('ccCp').value.trim();
@@ -1093,11 +1177,11 @@ $('ccForm').addEventListener('submit', async e => {
     cotacao = parseValor($('ccCot').value);
     if (!(cotacao > 0)) return erro('Informe a cotação do dólar.');
   }
-  const moeda = cambio ? 'BRL' : $('ccMoeda').value;
+  const moeda = cambio ? moedaCambio(t) : $('ccMoeda').value;
   const data = $('ccData').value.trim() ? lerData('ccData') : hojeISO();
   if (!data) return erro('Data inválida. Use dia/mês/ano, ex.: 05/11/2026.');
   const dados = {
-    tipo: t, contraparte_id: cp.id, contraparte_destino_id: dest?.id ?? null,
+    tipo: cambio ? ($('ccDivida').checked ? 'cambio_divida' : 'fechamento_cambio') : t, contraparte_id: cp.id, contraparte_destino_id: dest?.id ?? null,
     valor, moeda, cotacao,
     conta_id: t === 'pagamento_enviado' && moeda === 'BRL' ? st.ccConta : null,
     data,
@@ -1110,7 +1194,7 @@ $('ccForm').addEventListener('submit', async e => {
       toast(`Lançamento #${st.ccEditando} corrigido. A alteração ficou no histórico.`);
     } else {
       await q(sb.from('lancamentos').insert({ ...dados, empresa_id: EMPRESA }));
-      toast(`${ccTipoPor(t).nome}: ${moedaFmt(valor, moeda)} — ${cp.nome}.`);
+      toast(`${ccTipoPor(t).nome}${cambio && $('ccDivida').checked ? ' (dívida)' : ''}: ${moedaFmt(valor, moeda)} — ${cp.nome}.`);
     }
     limparCC();
     if (!st.cpSel) st.cpSel = cp.id;   // abre o extrato de quem acabou de receber o lançamento
@@ -1137,6 +1221,7 @@ $('ccNovoForm').addEventListener('submit', async e => {
 // =====================================================================
 // Fluxo (cálculos e lançamentos ficam no banco):
 //   aberta → confirmar_nota → em_transito → chegadas → receber_nota → recebida → encerrar_nota → encerrada
+//   reabrir_nota volta um passo: encerrada → recebida → em_transito
 const STATUS_PED = {
   aberta: ['Aberto', 'pend'], em_transito: ['Em trânsito', 'faixa'], recebida: ['Recebido', 'ok'],
   encerrada: ['Encerrado', 'semcom'], cancelada: ['Cancelado', 'canc'],
@@ -1348,9 +1433,11 @@ function renderNota() {
       <div class="acoes-form"><button type="button" class="btn prim" id="notaReceber">Finalizar conferência</button></div>`;
   } else if (n.status === 'recebida') {
     f = `<p>${num(r.pecas_faltando) ? `Faltam ${num(r.pecas_faltando)} peça(s). Se chegarem, registre acima${fret ? `: a dívida de ${esc(fret)} baixa sozinha` : ''}.` : 'Tudo chegou.'} Encerre quando não esperar mais nada.</p>
-      <div class="acoes-form"><button type="button" class="btn prim" id="notaEncerrar">Encerrar pedido</button></div>`;
+      <div class="acoes-form"><button type="button" class="btn prim" id="notaEncerrar">Encerrar pedido</button>
+      <button type="button" class="btn" id="notaDesfazer">Desfazer conferência</button></div>`;
   } else if (n.status === 'encerrada') {
-    f = `<p>Pedido encerrado${n.encerrada_em ? ` em ${new Date(n.encerrada_em).toLocaleDateString('pt-BR')}` : ''}${num(r.pecas_faltando) ? `; ${num(r.pecas_faltando)} peça(s) ${fret ? `ficaram como dívida de ${esc(fret)}` : 'não chegaram'}` : ''}.</p>`;
+    f = `<p>Pedido encerrado${n.encerrada_em ? ` em ${new Date(n.encerrada_em).toLocaleDateString('pt-BR')}` : ''}${num(r.pecas_faltando) ? `; ${num(r.pecas_faltando)} peça(s) ${fret ? `ficaram como dívida de ${esc(fret)}` : 'não chegaram'}` : ''}.</p>
+      <div class="acoes-form"><button type="button" class="btn" id="notaReabrir">Reabrir pedido</button></div>`;
   } else f = '<p>Pedido cancelado.</p>';
   $('notaFluxo').innerHTML = f;
 
@@ -1440,7 +1527,7 @@ $('itensLinhas').addEventListener('click', async e => {
     const i = st.itens.find(x => x.item_id === +b.dataset.itemEdit); if (!i) return;
     st.itemEditando = i.item_id;
     $('itemDesc').value = i.descricao; $('itemPreco').value = paraCampo(i.preco_unit_usd); $('itemQtd').value = i.qtd_nota;
-    $('itemCat').value = i.categoria || 'perfume'; $('itemMk').value = i.markup_manual ? paraCampo(i.markup_pct) : '';
+    $('itemCat').value = catsDaLoja().includes(i.categoria) ? i.categoria : catPadrao(); $('itemMk').value = i.markup_manual ? paraCampo(i.markup_pct) : '';
     renderNota(); $('itemForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); $('itemPreco').focus({ preventScroll: true });
   }
   if (b.dataset.itemDel) {
@@ -2229,6 +2316,49 @@ async function carregarDicionario() {
   } catch (e) { console.warn('Dicionário: só as palavras comuns', e); }
   return (dicionarioCache = dic);
 }
+// Lista colada no formato "produto; quantidade; preço" (uma linha por item; tab também separa).
+// Lida exatamente como veio: sem corrigir nomes nem juntar linhas. Devolve null se o texto não está nesse formato.
+function lerListaColada(texto) {
+  const linhas = String(texto).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const comSep = linhas.filter(l => /[;\t]/.test(l));
+  if (!comSep.length || comSep.length < linhas.length / 2) return null;
+  const itens = [];
+  for (const l of comSep) {
+    const c = l.split(/\s*[;\t]\s*/).map(x => x.trim().replace(/^["“”']+|["“”']+$/g, ''));
+    while (c.length && !c[c.length - 1]) c.pop();
+    if (c.length < 2) continue;
+    if (/^(produto|descri|item|nome)/i.test(c[0]) && !/\d/.test(c[1] || '')) continue;   // cabeçalho
+    const descricao = c[0].replace(/\s+/g, ' ');
+    const qtd = /^\d+([.,]0+)?$/.test(c[1]) ? parseInt(c[1], 10) : NaN;
+    const preco = c[2] && /\d/.test(c[2]) ? lerPrecoNota(c[2]) : NaN;
+    const motivos = [];
+    if (!(qtd > 0)) motivos.push('quantidade não entendida: ' + (c[1] || 'vazia'));
+    if (!(preco >= 0)) motivos.push('preço não entendido: ' + (c[2] || 'vazio'));
+    if (c.length > 3) motivos.push('linha com mais de 3 campos: confira');
+    itens.push({ codigo: '', descricao, qtd, preco, ok: true, revisar: motivos.length > 0, motivo: motivos.join(' · ') });
+  }
+  return itens;
+}
+// Mesma linha lida duas vezes (duas leituras que não se juntaram, prints com trecho repetido, imagem lida de novo):
+// mesmo código, ou nome igual/quase igual com a mesma quantidade e o mesmo preço. Fica a primeira.
+function tirarRepetidos(novos, jaNaLista) {
+  const chave = d => String(d).toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean).map(chaveConf).join(' ');
+  const iguais = (a, b) => {
+    if (a.codigo && b.codigo) return a.codigo === b.codigo;
+    if (!(a.qtd === b.qtd && centavos(a.preco) === centavos(b.preco))) return false;
+    return chave(a.descricao) === chave(b.descricao) || parecido(a.descricao, b.descricao) >= 0.85;
+  };
+  const ficam = [];
+  let removidos = 0;
+  for (const it of novos) {
+    const dono = [...jaNaLista, ...ficam].find(o => iguais(o, it));
+    if (!dono) { ficam.push(it); continue; }
+    removidos++;
+    // a repetida tinha a leitura certa e a que ficou estava em dúvida: fica a melhor
+    if (dono.revisar && !it.revisar && ficam.includes(dono)) ficam[ficam.indexOf(dono)] = it;
+  }
+  return { itens: ficam, removidos };
+}
 function statusImp(t) { $('impStatus').hidden = !t; $('impStatus').textContent = t || ''; }
 function limparImp() { impItens = []; statusImp(''); $('impErro').textContent = ''; $('impTexto').value = ''; $('impTotal').value = ''; delete $('impTotal').dataset.lido; $('impTextoBox').hidden = true; renderImp(); }
 function renderImp() {
@@ -2259,12 +2389,14 @@ function totalImp() {
   else { $('impTotalMsg').textContent = `Soma ${vNota(total)}: ${dif > 0 ? 'sobra' : 'falta'} ${vNota(Math.abs(dif) / 100)} para bater com a nota.`; $('impTotalMsg').className = 'ajuda erro'; }
 }
 $('impTotal').addEventListener('input', () => { delete $('impTotal').dataset.lido; totalImp(); });
-function mostrarLidos(novos, origem) {
+function mostrarLidos(lidos, origem, { exato = false } = {}) {
+  const { itens: novos, removidos } = exato ? { itens: lidos, removidos: 0 } : tirarRepetidos(lidos, impItens);
   impItens.push(...novos); renderImp();
+  const rep = removidos ? ` ${removidos} linha(s) repetida(s) tirada(s).` : '';
   const duvida = novos.filter(emDuvida).length;
   statusImp(novos.length
-    ? `${novos.length} linha(s) lida(s) ${origem}. ${duvida ? `${duvida} em amarelo: o leitor ficou em dúvida (o motivo está embaixo do nome); confira essas com a nota.` : 'Nenhuma dúvida do leitor.'} Para garantir, digite o total da nota e veja se a soma bate.`
-    : `Não encontrei itens ${origem}. Tente uma imagem mais nítida (print da tela é melhor que foto) ou use "Colar texto".`);
+    ? `${novos.length} linha(s) lida(s) ${origem}.${rep} ${duvida ? `${duvida} em amarelo: o leitor ficou em dúvida (o motivo está embaixo do nome); confira essas com a nota.` : 'Nenhuma dúvida do leitor.'} Para garantir, digite o total da nota e veja se a soma bate.`
+    : removidos ? `Nada novo ${origem}: ${removidos} linha(s) já estavam na lista.` : `Não encontrei itens ${origem}. Tente uma imagem mais nítida (print da tela é melhor que foto) ou cole a lista no formato produto; quantidade; preço.`);
 }
 async function lerFotos(arquivos) {
   $('impErro').textContent = '';
@@ -2329,14 +2461,20 @@ $('impFoto').addEventListener('change', e => { const arqs = [...e.target.files];
 document.addEventListener('paste', e => {
   if (st.view !== 'pedidos' || st.nota?.status !== 'aberta') return;
   const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
-  if (!imgs.length) return;
-  e.preventDefault(); lerFotos(imgs);
+  if (imgs.length) { e.preventDefault(); lerFotos(imgs); return; }
+  // lista "produto; quantidade; preço" colada fora de um campo de texto
+  if (e.target.closest?.('input, textarea, [contenteditable]')) return;
+  const lista = lerListaColada(e.clipboardData?.getData('text') || '');
+  if (lista?.length) { e.preventDefault(); mostrarLidos(lista, 'da lista colada', { exato: true }); }
 });
 $('impTextoBtn').addEventListener('click', () => { $('impTextoBox').hidden = !$('impTextoBox').hidden; if (!$('impTextoBox').hidden) $('impTexto').focus(); });
 $('impTextoLer').addEventListener('click', async () => {
   const txt = $('impTexto').value, tot = lerTotalNota(txt);
   if (tot && !$('impTotal').value.trim()) { $('impTotal').value = paraCampo(tot.total.toFixed(2)); $('impTotal').dataset.lido = '1'; }
-  mostrarLidos(combinarLeituras([lerLinhasNota(txt)], await carregarDicionario()), 'do texto'); $('impTexto').value = ''; $('impTextoBox').hidden = true; });
+  const lista = lerListaColada(txt);
+  if (lista) mostrarLidos(lista, 'da lista colada', { exato: true });
+  else mostrarLidos(combinarLeituras([lerLinhasNota(txt)], await carregarDicionario()), 'do texto');
+  $('impTexto').value = ''; $('impTextoBox').hidden = true; });
 $('impTodos').addEventListener('change', e => { impItens.forEach(x => x.ok = e.target.checked); renderImp(); });
 $('impLinhas').addEventListener('input', e => {
   const tr = e.target.closest('tr'); if (!tr) return;
@@ -2387,8 +2525,13 @@ $('notaFluxo').addEventListener('click', async e => {
       () => sb.from('notas_entrada').update({ status: 'cancelada' }).eq('id', n.id), 'Pedido cancelado.'],
     notaReceber: [`Finalizar a conferência de ${n.descricao}?\n\n${num(r.pecas_faltando) ? (n.freteiro_id ? `${num(r.pecas_faltando)} peça(s) que faltaram viram dívida de ${cpPor(n.freteiro_id)?.nome} (${brl(arred(num(r.falta_usd) * num(n.cambio)))}).` : `${num(r.pecas_faltando)} peça(s) faltaram (pedido sem freteiro: não vira dívida).`) : 'Não falta nenhuma peça.'}`,
       () => sb.rpc('receber_nota', { p_nota: n.id }), 'Conferência finalizada.'],
-    notaEncerrar: [`Encerrar o pedido ${n.descricao}? Depois disso ele não recebe mais chegadas.`,
+    notaEncerrar: [`Encerrar o pedido ${n.descricao}? Depois disso ele não recebe mais chegadas (dá para reabrir).`,
       () => sb.rpc('encerrar_nota', { p_nota: n.id }), 'Pedido encerrado.'],
+    // reabrir_nota volta um passo: encerrada → recebida → em_transito (migração 026)
+    notaReabrir: [`Reabrir o pedido ${n.descricao}? Ele volta para "Recebido" e aceita chegadas de novo.`,
+      () => sb.rpc('reabrir_nota', { p_nota: n.id }), 'Pedido reaberto.'],
+    notaDesfazer: [`Desfazer a conferência de ${n.descricao}? Ele volta para "Em trânsito".${n.freteiro_id && num(r.pecas_faltando) ? `\n\nA dívida de ${cpPor(n.freteiro_id)?.nome} pelas peças que faltaram (${brl(arred(num(r.falta_usd) * num(n.cambio)))}) é cancelada e só volta se você finalizar a conferência com falta.` : ''}`,
+      () => sb.rpc('reabrir_nota', { p_nota: n.id }), 'Conferência desfeita: pedido em trânsito.'],
   };
   const a = acoes[b.id]; if (!a) return;
   if (!confirm(a[0])) return;
@@ -2418,7 +2561,7 @@ $('faixaNovoFret').addEventListener('click', async () => {
   const existe = cpPorNome(nome);
   if (existe && existe.tipo !== 'freteiro') { toast(`"${existe.nome}" já existe como ${existe.tipo}.`); return; }
   try {
-    st.faixaFret = await garantirCp(nome, 'freteiro'); st.faixaCat = 'perfume';
+    st.faixaFret = await garantirCp(nome, 'freteiro'); st.faixaCat = catPadrao();
     renderFaixas(); renderPedForm(); $('faixaMin').focus();
     toast('Agora cadastre as faixas de markup dele (por categoria).');
   } catch (err) { toast(msgErro(err)); }
@@ -2429,7 +2572,7 @@ function renderFaixas() {
   const fretes = st.contrapartes.filter(c => c.tipo === 'freteiro');
   if (st.nota?.freteiro_id && st.faixaNota !== st.nota.id) { st.faixaFret = st.nota.freteiro_id; st.faixaNota = st.nota.id; }
   if (!fretes.some(c => c.id === st.faixaFret)) st.faixaFret = fretes[0]?.id || null;
-  st.faixaCat = st.faixaCat || 'perfume';
+  if (!catsDaLoja().includes(st.faixaCat)) st.faixaCat = catPadrao();
   $('faixasPainel').hidden = false;
   $('faixaFret').innerHTML = fretes.length ? fretes.map(c => `<option value="${c.id}"${c.id === st.faixaFret ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')
     : '<option value="">nenhum freteiro</option>';
@@ -2652,8 +2795,12 @@ $('blingFechar').addEventListener('click', () => { st.blingComp = null; renderBl
 // Elenilda e Aberto) ou com forma sem par fica na lista para completar antes de lançar.
 const clienteBling = v => /^consumidor/i.test(v.cliente || '') ? '' : String(v.cliente || '').trim();
 function blingPendencia(it) {
-  // UniTv (vendedor CS Kelvin) só entra pela importação automática; aqui fica só o aviso
-  if (it.venda.unitv) return 'venda UniTv (CS Kelvin) paga em mais de uma forma ou já lançada na pasta UniTv — confira lá';
+  // UniTv (itens com código UniTv no Bling): entra como venda UniTv (produto UNITV + quantidade de códigos)
+  if (it.venda.unitv) {
+    if (it.venda.misturada) return 'venda com UniTv e outros produtos juntos — lance à mão (UniTv na pasta UniTv, o resto no caixa)';
+    if (it.venda.pagamentos.length > 1) return 'venda UniTv paga em mais de uma forma — lance à mão na pasta UniTv';
+    if (!st.produtoUnitv || !(it.venda.quantidade > 0)) return 'produto UniTv não encontrado';
+  }
   const c = contaPor(it.conta_id);
   if (!c) return 'escolha a forma';
   if (c.nome === 'UniTv') return 'UniTv é lançada na pasta Vendas UniTv';
@@ -2672,7 +2819,10 @@ function prepararImportacao(vendas) {
       if (!(Number(p.valor) > 0) || jaTem.has(`${v.id}:${i}`)) return;
       const conta = contaDoBling(p.forma);
       // já lançada à mão no caixa (mesmo nº de pedido e mesma forma)? não marca, para não contar duas vezes
-      const manual = manuais.find(l => String(l.numero_pedido).trim() === String(v.numero) && (!conta || l.conta_id === conta.id));
+      const manual = manuais.find(l => String(l.numero_pedido).trim() === String(v.numero) && (!conta || l.conta_id === conta.id))
+        // UniTv lançada à mão na pasta UniTv (sem nº de pedido): mesmo valor e mesma quantidade
+        || (v.unitv && st.produtoUnitv ? st.lanc.find(l => !l.cancelado && l.origem === 'manual' && l.produto_id === st.produtoUnitv.id
+          && Math.round(l.valor * 100) === Math.round(Number(p.valor) * 100) && Number(l.quantidade) === v.quantidade) : null);
       itens.push({ chave: `${v.id}:${i}`, venda: v, parcela: i, forma: p.forma, valor: Number(p.valor),
         conta_id: conta?.id ?? null, nome: clienteBling(v), manual: manual?.id ?? null, marcado: !manual });
     });
@@ -2777,6 +2927,7 @@ $('blingImpLancar').addEventListener('click', async () => {
         contraparte_id: fiadoSemDono ? await garantirCliente(nome) : null,
         numero_pedido: String(it.venda.numero ?? ''), origem: ERP().origem,
         bling_pedido_id: it.venda.id, bling_parcela: it.parcela,
+        ...(it.venda.unitv ? { produto_id: st.produtoUnitv.id, quantidade: it.venda.quantidade } : {}),
       }));
       it.feito = true; ok++;
     } catch (err) {
@@ -2810,7 +2961,7 @@ function renderBling() {
       const r = pega(c ? c.id : 'bling:' + p.forma); r.bling += p.valor; r.nB++;
     }
   }
-  // caixa: só VENDAS do dia (UniTv incluída: sai no Bling pelo vendedor CS Kelvin), já sem o frete — o Bling não tem frete
+  // caixa: só VENDAS do dia (UniTv incluída: itens com código UniTv no Bling), já sem o frete — o Bling não tem frete
   for (const l of st.lanc) {
     if (l.cancelado || l.tipo !== 'venda') continue;
     const r = pega(l.conta_id); r.caixa += Number(l.valor) - freteDo(l); r.nC++;
@@ -2908,7 +3059,7 @@ function renderHist() {
 })();
 
 // categorias nos formulários de item e de importação
-$('itemCat').innerHTML = opcoesCat('perfume');
-$('impCat').innerHTML = opcoesCat('perfume');
+$('itemCat').innerHTML = opcoesCat(catPadrao());
+$('impCat').innerHTML = opcoesCat(catPadrao());
 $('itemCat').addEventListener('change', atualizarItemPrev);
 $('itemMk').addEventListener('input', atualizarItemPrev);

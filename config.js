@@ -14,7 +14,8 @@ window.APP_CONFIG = {
   EMPRESA_ID: 2,            // 2 = Story's (1 = Zen, para o caixa da Zen depois)
   EMPRESA_NOME: "Story's",
 
-  // Comissão da atendente nas vendas de UniTv (mude aqui e recarregue a página).
+  // Comissão da atendente nas vendas de UniTv: o admin muda na pasta Vendas UniTv (fica no banco, tabela
+  // comissao_unitv, com data de início). Estes valores só valem se o banco não tiver nenhum.
   // Só conta venda dentro das faixas Mensal (unitário acima de 10 até 90)
   // e Anual (acima de 119 até 480).
   COMISSAO_UNITV: {

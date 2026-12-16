@@ -161,12 +161,13 @@
       <div class="grade">
         <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
           <div class="painel">
-            <div class="painel-cab"><h2 id="envFormTitulo">Novo envio</h2><span style="font-size:12px;color:var(--muted)">Guga pagou na conta da Liz</span></div>
+            <div class="painel-cab"><h2 id="envFormTitulo">Novo envio</h2><span style="font-size:12px;color:var(--muted)">Guga pagou na conta de um fornecedor · só entra no saldo depois do OK</span></div>
             <div id="envBloqueio" class="bloqueio" hidden>O caixa deste dia está fechado. Só um administrador pode alterar.</div>
             <form class="lanc" id="envForm" novalidate>
               <div class="linha">
                 <div class="campo" style="flex:0 1 180px"><label for="envValor">Valor (R$)</label><input id="envValor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
                 <div class="campo"><label for="envNome">Nome no comprovante</label><input id="envNome" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 200px"><label for="envDestino">Pago na conta de</label><select id="envDestino"></select></div>
               </div>
               <div class="acoes-form">
                 <button type="submit" class="btn prim" id="envSalvar">Lançar envio</button>
@@ -178,7 +179,7 @@
           <div class="painel">
             <div class="painel-cab"><h2>Envios do dia</h2></div>
             <div class="tabela-wrap"><table>
-              <thead><tr><th>Nome no comprovante</th><th class="v">Valor</th><th>Conferência</th><th></th></tr></thead>
+              <thead><tr><th>Nome no comprovante</th><th>Pago na conta de</th><th class="v">Valor</th><th>Conferência</th><th></th></tr></thead>
               <tbody id="envLinhas"></tbody>
             </table></div>
           </div>
@@ -221,6 +222,20 @@
               <thead><tr><th>Faixa</th><th>Regra (valor unitário)</th><th class="v">Códigos</th><th class="v">Vendido</th><th>Cálculo</th><th class="v">Comissão</th></tr></thead>
               <tbody id="uniComissao"></tbody>
             </table></div>
+            <form class="lanc" id="comForm" novalidate style="margin-top:12px">
+              <div class="linha">
+                <div class="campo" style="flex:0 1 150px"><label for="comValor">R$ por código</label><input id="comValor" class="valor" inputmode="decimal" placeholder="1,00" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 170px"><label for="comUnitEsp">Especial: unitário de</label><input id="comUnitEsp" class="valor" inputmode="decimal" placeholder="30,00" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 170px"><label for="comValorEsp">Especial: R$ por código</label><input id="comValorEsp" class="valor" inputmode="decimal" placeholder="2,00" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 160px"><label for="comDesde">Vale a partir de</label><input type="date" id="comDesde"></div>
+              </div>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim">Salvar comissão</button>
+                <span style="font-size:12px;color:var(--muted)">Vendas antes da data continuam com o valor antigo.</span>
+                <span class="erro" id="comErro" role="alert"></span>
+              </div>
+            </form>
+            <div class="totais" id="comHist" style="margin-top:8px"></div>
           </div>
         </div>
         <aside class="resumo">
@@ -288,6 +303,7 @@
                 <div class="campo"><label for="ccValor" id="ccValorLabel">Valor (R$)</label><input id="ccValor" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
               </div>
               <div class="saldo-info" id="ccSaldoLinha" hidden><small class="ajuda" id="ccSaldoInfo"></small><button type="button" class="linkcp" id="ccTudo">Usar saldo inteiro</button></div>
+              <label class="ajuda" id="ccDividaCampo" hidden style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="ccDivida"> Passar dívida (a loja deve ao fornecedor nessa moeda)</label>
               <div class="campo" id="ccCotCampo" hidden><label for="ccCot">Cotação do dólar (R$ por US$)</label><input id="ccCot" class="num" inputmode="decimal" placeholder="5,40" autocomplete="off"><small class="ajuda" id="ccCotPrev"></small></div>
               <div class="campo" id="ccContaCampo" hidden><label>Saiu de (opcional)</label><div class="contas" id="ccContas" role="group" aria-label="Saiu de"></div></div>
               <div class="linha">
@@ -359,11 +375,11 @@
               <div class="acoes-form">
                 <button type="button" class="btn prim" id="impFotoBtn">Ler itens da foto da nota</button>
                 <input type="file" id="impFoto" accept="image/*" multiple hidden>
-                <button type="button" class="btn" id="impTextoBtn">Colar texto</button>
+                <button type="button" class="btn" id="impTextoBtn">Colar lista</button>
                 <span class="ajuda">ou copie a imagem e aperte Ctrl+V aqui</span>
               </div>
               <div id="impTextoBox" hidden>
-                <textarea id="impTexto" rows="5" placeholder="Cole aqui as linhas da nota (nome, quantidade, preço)"></textarea>
+                <textarea id="impTexto" rows="6" placeholder="Uma linha por item, separado por ponto e vírgula:&#10;produto; quantidade; preço&#10;IPHONE 15 128GB PRETO; 3; 620,00&#10;LATTAFA YARA EDP 100ML; 12; 18.50"></textarea>
                 <div class="acoes-form"><button type="button" class="btn" id="impTextoLer">Ler texto</button></div>
               </div>
               <p class="ajuda" id="impStatus" hidden></p>
