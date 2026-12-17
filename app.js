@@ -1284,13 +1284,14 @@ function renderPedForm() {
   $('pedFormPainel').hidden = !st.pedForm;
   if (!st.pedForm) return;
   const editar = st.pedForm === 'editar', travado = editar && st.nota?.status !== 'aberta';
-  ['pedForn', 'pedFret', 'pedCambio', 'pedSemFret'].forEach(id => $(id).disabled = travado);
+  // confirmado: só o fornecedor ainda troca (o banco passa a compra para a conta do novo — migração 027)
+  ['pedFret', 'pedCambio', 'pedSemFret'].forEach(id => $(id).disabled = travado);
   const semFret = $('pedSemFret').checked;
   $('pedFretCampo').hidden = semFret; $('pedCambioCampo').hidden = semFret;
   $('pedFornLabel').textContent = semFret ? 'Fornecedor (paga em R$)' : 'Fornecedor (paga em US$)';
   $('pedFormTitulo').textContent = editar ? `Editando ${st.nota?.descricao || 'pedido'}` : 'Novo pedido';
   $('pedSalvar').textContent = editar ? 'Salvar' : 'Criar pedido';
-  $('pedFormAviso').textContent = travado ? 'Pedido já confirmado: fornecedor, freteiro e dólar da compra não mudam mais.'
+  $('pedFormAviso').textContent = travado ? 'Pedido já confirmado: freteiro e dólar da compra não mudam mais. Se trocar o fornecedor, o valor da compra passa para a conta do novo.'
     : editar ? 'Ao salvar, o markup dos itens é recalculado pelas faixas do freteiro.'
     : 'Depois de criar, adicione os itens do pedido.';
   $('pedListaForn').innerHTML = st.contrapartes.filter(c => c.tipo === 'fornecedor').map(c => `<option value="${esc(c.nome)}">`).join('');
@@ -1341,8 +1342,19 @@ $('pedForm').addEventListener('submit', async e => {
     if (!(cambio > 0)) return erro('Informe o dólar da compra.');
     dados.cambio = cambio; dados.moeda = semFret ? 'BRL' : 'USD';
   }
+  const nomeForn = $('pedForn').value.trim();
+  if (travado) {
+    if (!nomeForn) return erro('Escolha o fornecedor.');
+    const novo = cpPorNome(nomeForn), antigo = cpPor(st.nota.fornecedor_id)?.nome || '?';
+    if (novo?.id !== st.nota.fornecedor_id) {
+      const compra = st.notaLanc.find(l => l.tipo === 'nota_compra' && !l.cancelado);
+      const valor = compra ? moedaFmt(compra.valor, compra.moeda) : 'O valor da compra';
+      if (!confirm(`Trocar o fornecedor de ${antigo} para ${novo?.nome || nomeForn + ' (cadastro novo)'}?\n\n${valor} volta para a conta de ${antigo} e sai da conta de ${novo?.nome || nomeForn}.\n\nSe a compra já foi enviada ao ${ERP().nome}, troque o fornecedor lá também.`)) return;
+    }
+  }
   $('pedSalvar').disabled = true;
   try {
+    if (travado) dados.fornecedor_id = await garantirCp(nomeForn, 'fornecedor');
     if (!travado) {
       dados.fornecedor_id = await garantirCp($('pedForn').value, 'fornecedor');
       dados.freteiro_id = $('pedSemFret').checked ? null : await garantirCp($('pedFret').value, 'freteiro');
