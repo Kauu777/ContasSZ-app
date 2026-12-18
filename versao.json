@@ -1,8 +1,8 @@
 {
-  "versao": 20261218175710,
+  "versao": 20261218181749,
   "arquivos": {
-    "index.html": "1f6c004fb2f717b86f4d46d3c1283a103c6335bc08ade43e67ad07d08147edec",
-    "app.js": "5a04a976373e5b92e4478a1d939a6788c756026bd4b6d66bd58cf066fd6ee042",
+    "index.html": "1dd6b2e392dcd5a6d6ea073b18a5c273642b71163b2b68f8399d926ec4f0d119",
+    "app.js": "86d2df7c914b977cb5a345e4fa4e8487a6a5c20b2834faf740cf50753b468f2d",
     "estilo.css": "5e757e309d75d40df025891a689728149a86f37d2390603d4a6ed66f199b9ee6",
     "config.js": "2af3eb164ff7a94f9aeca081beae9c7e13772f5eb3b6f21e4705f532fe6143e2",
     "img/icone.png": "d90c6ae34270efbf837cb7ece900598a2f60da9c35c18a6deaa159efae173ad8",

@@ -347,6 +347,7 @@
                 <div class="campo"><label for="pedForn" id="pedFornLabel">Fornecedor (paga em US$)</label><input id="pedForn" list="pedListaForn" autocomplete="off" placeholder="Escolha ou digite um nome novo"></div>
                 <div class="campo" id="pedFretCampo"><label for="pedFret">Freteiro</label><input id="pedFret" list="pedListaFret" autocomplete="off" placeholder="Escolha ou digite um nome novo"></div>
               </div>
+              <p class="ajuda">Se o freteiro pagou a nota, coloque o nome dele também em Fornecedor: o que não vier é descontado, sem virar dívida. Se o dinheiro saiu de outra conta, escolha essa conta.</p>
               <datalist id="pedListaForn"></datalist><datalist id="pedListaFret"></datalist>
               <div class="alerta" id="pedFretAviso" role="status" hidden></div>
               <label class="ajuda" style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="pedSemFret"> Sem freteiro (compra em R$, sem markup e sem comissão)</label>
@@ -424,6 +425,7 @@
               <label for="chegadaData" style="font-size:12px;color:var(--muted)">Data da chegada</label><input class="campo-data" id="chegadaData">
               <button type="button" class="btn" id="chegadaTudo">Preencher tudo que falta</button>
               <button type="button" class="btn prim" id="chegadaSalvar">Registrar chegada</button>
+              <button type="button" class="btn" id="chegadaExtra">Adicionar perfume fora da nota</button>
               <span class="erro" id="chegadaErro" role="alert"></span>
             </div>
             <div class="secao-mes" id="bipeBarra" hidden>
@@ -431,6 +433,25 @@
               <input id="bipe" class="num" inputmode="numeric" autocomplete="off" placeholder="Bipe ou digite e aperte Enter" style="flex:1 1 220px">
               <span class="ajuda" id="bipeMsg" aria-live="polite">Cada bipe soma 1 peça no item daquele código.</span>
             </div>
+            <form class="lanc" id="extraForm" novalidate hidden style="border-bottom:1px solid var(--line)">
+              <div class="linha">
+                <div class="campo"><label for="extraDesc">Veio e não estava na nota</label><input id="extraDesc" autocomplete="off" placeholder="Nome do perfume"></div>
+                <div class="campo" style="flex:0 1 170px"><label for="extraCod">Código de barras</label><input id="extraCod" class="num" inputmode="numeric" autocomplete="off" placeholder="EAN"></div>
+              </div>
+              <div class="linha">
+                <div class="campo" style="flex:0 1 160px"><label for="extraCat">Categoria</label><select id="extraCat"></select></div>
+                <div class="campo" style="flex:0 1 130px"><label for="extraPreco" id="extraPrecoLabel">Preço unit. (US$)</label><input id="extraPreco" class="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+                <div class="campo" style="flex:0 1 80px"><label for="extraQtd">Qtd</label><input id="extraQtd" class="valor" inputmode="numeric" placeholder="1" autocomplete="off"></div>
+                <div class="campo" id="extraMkCampo" style="flex:0 1 150px"><label for="extraMk">Markup % (opcional)</label><input id="extraMk" class="num" inputmode="decimal" placeholder="automático" autocomplete="off"></div>
+              </div>
+              <label class="ajuda" style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="extraSomar" checked> <span id="extraSomarTxt"></span></label>
+              <p class="ajuda" id="extraPrev"></p>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="extraSalvar">Adicionar ao pedido</button>
+                <button type="button" class="btn" id="extraFechar">Fechar</button>
+                <span class="erro" id="extraErro" role="alert"></span>
+              </div>
+            </form>
             <div class="tabela-wrap"><table>
               <thead id="itensCab"></thead>
               <tbody id="itensLinhas"></tbody>
@@ -462,7 +483,8 @@
                 <tbody id="blingEstLinhas"></tbody>
               </table></div>
               <div class="fechar">
-                <button type="button" class="btn prim" id="blingEstEnviar">Enviar ao Bling</button>
+                <div class="acoes-form"><button type="button" class="btn prim" id="blingEstEnviar">Enviar ao Bling</button>
+                <button type="button" class="btn" id="blingEstMarcar">Já lancei à mão</button></div>
                 <span class="erro" id="blingEstErro" role="alert"></span>
               </div>
             </div>

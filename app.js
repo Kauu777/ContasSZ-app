@@ -346,7 +346,11 @@ async function carregarPedidos() {
   st.chegadas = ids.length ? await q(sb.from('notas_chegadas').select('*').in('item_id', ids).order('data').order('id')) : [];
   // chegadas já enviadas ao estoque do Bling (migração 007)
   const chIds = st.chegadas.map(c => c.id);
-  const env = chIds.length ? await sb.from('bling_envios_estoque').select('chegada_id').in('chegada_id', chIds) : { data: [] };
+  const [env, errs] = await Promise.all([
+    chIds.length ? sb.from('bling_envios_estoque').select('chegada_id').in('chegada_id', chIds) : { data: [] },
+    sb.from('erp_envio_erros').select('item_id,etapa,erro,em').eq('nota_id', st.notaSel).order('em', { ascending: false }).limit(200),
+  ]);
+  st.erpErros = errs.data || [];
   st.blingEnviadas = new Set((env.data || []).map(e => e.chegada_id));
   if (st.blingEst && st.blingEst.nota_id !== st.notaSel) st.blingEst = null;
 }
@@ -1244,6 +1248,8 @@ const faixasDo = fret => st.faixasMk.filter(f => f.freteiro_id === fret);
 // faixas da categoria; se o freteiro não tem nenhuma nela, usa as de perfume (igual ao banco)
 const faixasCat = (fret, cat = 'perfume') => { const fx = faixasDo(fret).filter(f => (f.categoria || 'perfume') === cat); return fx.length || cat === 'perfume' ? fx : faixasCat(fret, 'perfume'); };
 const markupDe = (fret, preco, cat) => num(faixaPara(faixasCat(fret, cat), preco)?.percentual);
+// fornecedor = freteiro: foi ele que pagou a nota. O que não vier é descontado, não vira dívida (migração 029)
+const freteiroPagou = n => !!n?.freteiro_id && n.freteiro_id === n.fornecedor_id;
 // item que ficou em 0% sem ninguém escolher: markup automático e a faixa do freteiro não existe (ou foi cadastrada depois)
 const faixaItem = (fret, i) => faixaPara(faixasCat(fret, i.categoria || 'perfume'), i.preco_unit_usd);
 const semMarkup = (n, itens) => !n?.freteiro_id ? [] : itens.filter(i => !i.markup_manual && !num(i.markup_pct) && num(i.preco_unit_usd) > 0
@@ -1275,7 +1281,7 @@ function renderLogistica() {
   const abertos = vivos.filter(n => n.status === 'aberta');
   const transito = vivos.filter(n => n.status === 'em_transito');
   const atras = vivos.filter(atrasado);
-  const faltou = vivos.filter(n => ['recebida', 'encerrada'].includes(n.status) && num(n.pecas_faltando) && n.freteiro_id);
+  const faltou = vivos.filter(n => ['recebida', 'encerrada'].includes(n.status) && num(n.pecas_faltando) && n.freteiro_id && !freteiroPagou(n));
   const soma = (l, k) => l.reduce((t, n) => t + num(n[k]), 0);
   let h = `<div class="tl"><span>Abertos (não confirmados)</span><span class="num">${abertos.length}</span></div>
     <div class="tl"><span>Em trânsito</span><span class="num">${transito.length}</span></div>
@@ -1303,7 +1309,7 @@ function renderPedForm() {
     : editar ? 'Ao salvar, o markup dos itens é recalculado pelas faixas do freteiro.'
     : 'Depois de criar, adicione os itens do pedido.';
   renderFretAviso();
-  $('pedListaForn').innerHTML = st.contrapartes.filter(c => c.tipo === 'fornecedor').map(c => `<option value="${esc(c.nome)}">`).join('');
+  $('pedListaForn').innerHTML = st.contrapartes.filter(c => ['fornecedor', 'freteiro'].includes(c.tipo)).map(c => `<option value="${esc(c.nome)}">`).join('');
   $('pedListaFret').innerHTML = st.contrapartes.filter(c => c.tipo === 'freteiro').map(c => `<option value="${esc(c.nome)}">`).join('');
 }
 // freteiro escolhido sem faixa de markup: avisa já no formulário
@@ -1372,8 +1378,8 @@ $('pedForm').addEventListener('submit', async e => {
     if (!nomeForn) return erro('Escolha o fornecedor.');
     const novo = cpPorNome(nomeForn), antigo = cpPor(st.nota.fornecedor_id)?.nome || '?';
     if (novo?.id !== st.nota.fornecedor_id) {
-      const compra = st.notaLanc.find(l => l.tipo === 'nota_compra' && !l.cancelado);
-      const valor = compra ? moedaFmt(compra.valor, compra.moeda) : 'O valor da compra';
+      const compras = st.notaLanc.filter(l => l.tipo === 'nota_compra' && !l.cancelado);   // pode ter itens fora da nota
+      const valor = compras.length ? moedaFmt(compras.reduce((t, l) => t + num(l.valor), 0), compras[0].moeda) : 'O valor da compra';
       if (!confirm(`Trocar o fornecedor de ${antigo} para ${novo?.nome || nomeForn + ' (cadastro novo)'}?\n\n${valor} volta para a conta de ${antigo} e sai da conta de ${novo?.nome || nomeForn}.\n\nSe a compra já foi enviada ao ${ERP().nome}, troque o fornecedor lá também.`)) return;
     }
   }
@@ -1418,7 +1424,7 @@ function renderNota() {
   $('notaTitulo').innerHTML = `${esc(n.descricao)} ${pillStatus(n.status)}`;
   $('notaEditar').hidden = ['encerrada', 'cancelada'].includes(n.status);
   $('notaInfo').innerHTML = [
-    ['Fornecedor', forn], ...(fret ? [['Freteiro', fret], ['Dólar da compra', brl(n.cambio)]] : [['Freteiro', 'sem freteiro (compra em R$)']]),
+    ['Fornecedor', forn], ...(freteiroPagou(n) ? [['Quem pagou', `${fret} (o próprio freteiro)`]] : []), ...(fret ? [['Freteiro', fret], ['Dólar da compra', brl(n.cambio)]] : [['Freteiro', 'sem freteiro (compra em R$)']]),
     ['Compra', dataBR(n.data_compra)], ['Previsão', n.previsao_chegada ? dataBR(n.previsao_chegada) : '—'],
     ...(n.recebida_em ? [['Conferido em', new Date(n.recebida_em).toLocaleDateString('pt-BR')]] : []),
     ...(n.observacao ? [['Observação', n.observacao]] : []),
@@ -1428,6 +1434,9 @@ function renderNota() {
   $('itemForm').hidden = !aberta;
   $('impBox').hidden = !aberta;
   $('bipeBarra').hidden = !chegando;
+  if (st.extraNota && (!chegando || st.extraNota !== n.id)) fecharExtra();
+  $('extraForm').hidden = st.extraNota !== n.id;
+  if (st.extraNota === n.id) renderExtra();
   $('itemTitulo').textContent = st.itemEditando ? `Corrigindo item #${st.itemEditando}` : 'Item';
   $('itemSalvar').textContent = st.itemEditando ? 'Salvar correção' : 'Adicionar item';
   $('itemDescartar').hidden = !st.itemEditando;
@@ -1449,7 +1458,7 @@ function renderNota() {
       const sub = [CATEGORIAS[i.categoria] || '', vNota(i.preco_unit_usd, n), fret ? 'markup ' + pctFmt(i.markup_pct) : '',
         'custo ' + brl(i.preco_markup_brl), 'sugerido ' + brl(i.preco_sugerido_brl), 'total ' + vNota(i.total_nota_usd, n)].filter(Boolean).map(esc).join(' · ');
       return `<tr>
-        <td class="desc">${esc(i.descricao)}<small>${sub}</small></td>
+        <td class="desc">${esc(i.descricao)}${i.extra ? ' <span class="pill pend">fora da nota</span>' : ''}<small>${sub}</small></td>
         <td class="v">${i.qtd_nota}</td><td class="v">${i.qtd_chegou}</td><td class="v ${i.qtd_falta ? 'neg' : ''}">${i.qtd_falta}</td>
         <td class="v">${brl(i.comissao_brl)}</td>
         <td>${chegando ? `<input class="cod-barras" data-item="${i.item_id}" value="${esc(i.codigo_barras || '')}" inputmode="numeric" placeholder="EAN" autocomplete="off" aria-label="Código de barras: ${esc(i.descricao)}">`
@@ -1474,14 +1483,14 @@ function renderNota() {
       <div class="acoes-form"><button type="button" class="btn prim" id="notaConfirmar" ${st.itens.length && !semMk.length ? '' : 'disabled'}>Confirmar pedido</button>
       <button type="button" class="btn perigo" id="notaCancelar">Cancelar pedido</button></div>`;
   } else if (n.status === 'em_transito') {
-    f = `<p>Registre as chegadas acima (pode ser em partes). Quando terminar a conferência, finalize: ${num(r.pecas_faltando) ? (fret ? `as ${num(r.pecas_faltando)} peça(s) que faltam viram dívida de ${esc(fret)} de ${brl(arred(faltaUSD * num(n.cambio)))}` : `as ${num(r.pecas_faltando)} peça(s) que faltam ficam só anotadas (pedido sem freteiro, não vira dívida)`) : 'não falta nenhuma peça'}.</p>
+    f = `<p>Registre as chegadas acima (pode ser em partes). Quando terminar a conferência, finalize: ${num(r.pecas_faltando) ? (freteiroPagou(n) ? `as ${num(r.pecas_faltando)} peça(s) que não vieram (${vNota(faltaUSD, n)}) são descontadas do que ${esc(fret)} pagou e não viram dívida` : fret ? `as ${num(r.pecas_faltando)} peça(s) que faltam viram dívida de ${esc(fret)} de ${brl(arred(faltaUSD * num(n.cambio)))}` : `as ${num(r.pecas_faltando)} peça(s) que faltam ficam só anotadas (pedido sem freteiro, não vira dívida)`) : 'não falta nenhuma peça'}.</p>
       <div class="acoes-form"><button type="button" class="btn prim" id="notaReceber">Finalizar conferência</button>${btnMk}</div>`;
   } else if (n.status === 'recebida') {
-    f = `<p>${num(r.pecas_faltando) ? `Faltam ${num(r.pecas_faltando)} peça(s). Se chegarem, registre acima${fret ? `: a dívida de ${esc(fret)} baixa sozinha` : ''}.` : 'Tudo chegou.'} Encerre quando não esperar mais nada.</p>
+    f = `<p>${num(r.pecas_faltando) ? `Faltam ${num(r.pecas_faltando)} peça(s). Se chegarem, registre acima${freteiroPagou(n) ? `: o valor volta para a conta de ${esc(fret)}` : fret ? `: a dívida de ${esc(fret)} baixa sozinha` : ''}.` : 'Tudo chegou.'} Encerre quando não esperar mais nada.</p>
       <div class="acoes-form"><button type="button" class="btn prim" id="notaEncerrar">Encerrar pedido</button>
       <button type="button" class="btn" id="notaDesfazer">Desfazer conferência</button>${btnMk}</div>`;
   } else if (n.status === 'encerrada') {
-    f = `<p>Pedido encerrado${n.encerrada_em ? ` em ${new Date(n.encerrada_em).toLocaleDateString('pt-BR')}` : ''}${num(r.pecas_faltando) ? `; ${num(r.pecas_faltando)} peça(s) ${fret ? `ficaram como dívida de ${esc(fret)}` : 'não chegaram'}` : ''}.</p>
+    f = `<p>Pedido encerrado${n.encerrada_em ? ` em ${new Date(n.encerrada_em).toLocaleDateString('pt-BR')}` : ''}${num(r.pecas_faltando) ? `; ${num(r.pecas_faltando)} peça(s) ${fret && !freteiroPagou(n) ? `ficaram como dívida de ${esc(fret)}` : 'não chegaram'}` : ''}.</p>
       <div class="acoes-form"><button type="button" class="btn" id="notaReabrir">Reabrir pedido</button></div>`;
   } else f = '<p>Pedido cancelado.</p>';
   $('notaFluxo').innerHTML = avisoMk + f;
@@ -1498,7 +1507,7 @@ function renderNota() {
     <div class="tl"><span>Peças</span><span class="num">${num(r.pecas_chegaram)} de ${num(r.pecas_nota)}</span></div>
     ${fret ? `<div class="tl"><span>Comissão de ${esc(fret)}</span><span class="num">${brl(aberta ? comPrevista : r.comissao_brl)}</span></div>
     <div class="tl sub"><span>${aberta ? 'prevista, se tudo chegar' : `prevista total ${brl(comPrevista)}`}</span><span></span></div>` : ''}
-    ${aberta ? '' : `<div class="tl"><span>Faltando</span><span class="num ${num(r.pecas_faltando) ? 'neg' : ''}">${num(r.pecas_faltando)} · ${brl(r.falta_brl)}</span></div>`}
+    ${aberta ? '' : `<div class="tl"><span>Faltando</span><span class="num ${num(r.pecas_faltando) ? 'neg' : ''}">${num(r.pecas_faltando)} · ${freteiroPagou(n) ? vNota(r.falta_usd, n) : brl(r.falta_brl)}</span></div>`}
     <div class="tl"><span>Crédito ${M} com ${esc(forn)}</span><span class="num ${centavos(st.saldoFornUSD) < 0 ? 'neg' : ''}">${vNota(st.saldoFornUSD, n)}</span></div>`;
 
 
@@ -1507,7 +1516,7 @@ function renderNota() {
   const cpNome = id => cpPor(id)?.nome || '?';
   const mov = [
     ...st.chegadas.map(c => ({ data: c.data, em: c.criado_em, html: `<span><span class="acao">Chegada</span> · ${c.quantidade} × ${esc(itemNome(c.item_id))}</span><span class="det">${esc(nomeUsuario(c.criado_por))}</span>` })),
-    ...st.notaLanc.map(l => ({ data: l.data, em: l.criado_em, html: `<span class="${l.cancelado ? 'riscado' : ''}"><span class="acao">${esc(st.tipos[l.tipo] || l.tipo)}</span> · ${esc(cpNome(l.contraparte_id))}</span>
+    ...st.notaLanc.map(l => ({ data: l.data, em: l.criado_em, html: `<span class="${l.cancelado ? 'riscado' : ''}"><span class="acao">${esc(l.tipo === 'mercadoria_faltante' && l.moeda !== 'BRL' ? 'Não veio (descontado da compra)' : st.tipos[l.tipo] || l.tipo)}</span> · ${esc(cpNome(l.contraparte_id))}</span>
         <span class="det">${l.efeito_saldo < 0 ? '−' : '+'}${moedaFmt(l.valor, l.moeda)} no saldo de ${esc(cpNome(l.contraparte_id))}${l.descricao ? ' · ' + esc(l.descricao) : ''}${l.cancelado ? ' · cancelado' : ''}</span>` })),
   ].sort((a, b) => (b.data + b.em).localeCompare(a.data + a.em));
   $('notaMov').innerHTML = mov.length ? mov.map(m => `<li><time>${dataBR(m.data)}</time>${m.html}</li>`).join('')
@@ -1646,6 +1655,14 @@ function renderBlingEst() {
   $('blingEstAviso').innerHTML = !st.chegadas.length ? 'Nenhuma chegada registrada ainda. Cada chegada pode ser enviada ao estoque do Bling.'
     : pend.length ? `<b>${pecas} peça(s) de ${itens} item(ns)</b> chegaram e ainda não estão no estoque do Bling. Clique em <b>Preparar envio</b> para revisar.`
     : 'Todas as chegadas deste pedido já estão no estoque do Bling.';
+  // itens que ficaram de fora de um envio anterior: nome e motivo, até serem resolvidos
+  const idsPend = [...new Set(pend.map(c => c.item_id))];
+  const motivo = id => st.erpErros?.find(x => x.item_id === id && x.etapa !== 'preco')?.erro;
+  const houveEnvio = st.chegadas.some(c => st.blingEnviadas?.has(c.id));
+  const fora = idsPend.filter(id => houveEnvio || motivo(id));
+  if (fora.length) $('blingEstAviso').insertAdjacentHTML('beforeend', `<div class="alerta" style="margin:8px 0 0"><b>${fora.length} item(ns) ainda fora do Bling:</b><br>${fora.map(id =>
+    esc(st.itens.find(i => i.item_id === id)?.descricao || '?') + (motivo(id) ? ` <small>(${esc(motivo(id))})</small>` : '')).join('<br>')}<br>Se você já lançou algum à mão lá, marque-o em "Preparar envio" e use "Já lancei à mão" para não duplicar o estoque.</div>`);
+  if (st.erpMsgs?.nota_id === n.id) $('blingEstAviso').insertAdjacentHTML('beforeend', `<div class="erro" style="margin-top:6px">${st.erpMsgs.msgs.map(esc).join('<br>')}</div>`);
   $('blingEstRevisao').hidden = !est || !est.itens.length;
   if (!est || !est.itens.length) return;
   $('blingEstDeposito').innerHTML = est.depositos.map(d => `<option value="${d.id}" ${d.id === est.deposito ? 'selected' : ''}>${esc(d.descricao)}${d.padrao ? ' (padrão)' : ''}</option>`).join('');
@@ -1663,6 +1680,7 @@ function renderBlingEst() {
   }).join('');
   const marcados = est.itens.filter(it => it.enviar);
   $('blingEstEnviar').disabled = !marcados.length || !est.deposito;
+  $('blingEstMarcar').disabled = !marcados.length;
   $('blingEstEnviar').textContent = marcados.length ? `Enviar ${marcados.length} item(ns) ao Bling · ${marcados.reduce((t, it) => t + it.quantidade, 0)} peça(s)` : 'Enviar ao Bling';
 }
 $('blingEstPreparar').addEventListener('click', async () => {
@@ -1700,25 +1718,63 @@ $('blingEstEnviar').addEventListener('click', async () => {
     `• ${vao.length} item(ns), ${vao.reduce((t, it) => t + it.quantidade, 0)} peça(s) entrando no estoque\n` +
     (novos ? erpTxt(`• ${novos} produto(s) novo(s) criado(s) no Bling\n`) : '') +
     (ehStorys() ? `• um PEDIDO DE COMPRA (Em aberto, fornecedor "compra") é criado no Bling com todos esses itens\n• o estoque e as contas a pagar são lançados pelo pedido de compra\n• preço de venda no Bling = preço sugerido do app\n\nO app não desfaz isso no Bling.`
-      : `• custo = custo com markup; preços das tabelas (Varejo, Atacado...) recalculados pelo % de cada tabela, arredondados para o próximo real\n• uma Compra "Confirmada" é criada no GestãoClick (gera a conta a pagar lá)\n\nO app não desfaz isso no GestãoClick.`))) return;
+      : `• UMA compra só, com todos esses itens\n• custo = custo com markup; preços das tabelas (Varejo, Atacado...) recalculados pelo % de cada tabela, arredondados para o próximo real\n• a Compra entra "Confirmada" (gera a conta a pagar lá)\n\nO app não desfaz isso no GestãoClick.`))) return;
   const b = $('blingEstEnviar'); b.disabled = true; $('blingEstErro').textContent = '';
   const tot = { enviados: 0, criados: 0, avisos: [], erros: [], pedidos: [] };
-  // Bling: tudo numa chamada só = UM pedido de compra. GestãoClick: lotes de 10.
-  const lote = ehStorys() ? vao.length : 10;
-  for (let k = 0; k < vao.length; k += lote) {
-    b.textContent = ehStorys() ? 'Criando o pedido de compra no Bling…' : `Enviando ${Math.min(k + lote, vao.length)} de ${vao.length}…`;
+  // Bling: tudo numa chamada só = UM pedido de compra.
+  if (!ehStorys()) await enviarGestaoClick(est, vao, tot, b);
+  else {
+    b.textContent = 'Criando o pedido de compra no Bling…';
     try {
       const r = await chamarBling({ acao: 'compras_enviar', nota_id: est.nota_id, deposito_id: est.deposito,
-        itens: vao.slice(k, k + lote).map(it => ({ item_id: it.item_id, bling_produto_id: it.bling?.id || null, sku: it.sku })) });
+        itens: vao.map(it => ({ item_id: it.item_id, bling_produto_id: it.bling?.id || null, sku: it.sku })) });
       tot.enviados += r.enviados; tot.criados += r.criados; tot.avisos.push(...r.avisos); tot.erros.push(...r.erros);
       if (r.pedido) tot.pedidos.push(r.pedido.numero || r.pedido.id);
-    } catch (err) { tot.erros.push(msgErro(err)); break; }
+    } catch (err) { tot.erros.push(msgErro(err)); }
   }
   st.blingEst = null;
-  await mostrar();
+  // fica na tela até o próximo envio (antes sumia ao atualizar)
   const msgs = [...tot.erros, ...tot.avisos];
-  if (msgs.length) $('blingEstAviso').insertAdjacentHTML('beforeend', `<div class="erro" style="margin-top:6px">${msgs.map(esc).join('<br>')}</div>`);
+  st.erpMsgs = msgs.length ? { nota_id: est.nota_id, msgs } : null;
+  await mostrar();
   toast(`${tot.pedidos.length ? `Pedido de compra ${tot.pedidos.join(', ')} criado no Bling. ` : ''}${tot.enviados} item(ns) no estoque do Bling${tot.criados ? `, ${tot.criados} produto(s) criado(s)` : ''}.${tot.erros.length ? ` ${tot.erros.length} com erro.` : ''}`);
+});
+
+// GestãoClick em duas etapas: 1) produtos, em lotes; 2) uma compra só, com tudo.
+// Se algum produto falhar, nenhuma compra nasce sem a pessoa decidir.
+async function enviarGestaoClick(est, vao, tot, b) {
+  const falhas = [], prontos = new Set(), lote = 8;
+  for (let k = 0; k < vao.length; k += lote) {
+    b.textContent = `Produtos: ${Math.min(k + lote, vao.length)} de ${vao.length}…`;
+    try {
+      const r = await chamarBling({ acao: 'compras_produtos', nota_id: est.nota_id,
+        itens: vao.slice(k, k + lote).map(it => ({ item_id: it.item_id, bling_produto_id: it.bling?.id || null, sku: it.sku })) });
+      r.prontos.forEach(id => prontos.add(id)); falhas.push(...r.falhas); tot.criados += r.criados; tot.avisos.push(...r.avisos);
+    } catch (err) { tot.erros.push(`${msgErro(err)} Nenhuma compra foi criada.`); return; }
+  }
+  tot.erros.push(...falhas.map(f => `${f.descricao}: ${f.erro}`));
+  const bons = vao.filter(it => prontos.has(it.item_id));
+  if (falhas.length) {
+    const lista = falhas.map(f => `• ${f.descricao}: ${f.erro}`).join('\n');
+    if (!bons.length || !confirm(`${falhas.length} item(ns) não puderam ser preparados:\n\n${lista}\n\nCriar a compra só com os outros ${bons.length}? Os que faltarem irão em OUTRA compra.\n\nCancelar = nada é criado; corrija e envie tudo junto.`)) {
+      tot.erros.push('Nenhuma compra foi criada.'); return;
+    }
+  }
+  b.textContent = 'Criando a compra…';
+  try {
+    const r = await chamarBling({ acao: 'compras_fechar', nota_id: est.nota_id, itens: bons.map(it => ({ item_id: it.item_id, quantidade: it.quantidade })) });
+    tot.enviados += r.enviados; tot.avisos.push(...r.avisos); tot.erros.push(...r.erros);
+  } catch (err) { tot.erros.push(`${msgErro(err)} Não sei se a compra foi criada: ao enviar de novo, o app confere antes e não duplica.`); }
+}
+$('blingEstMarcar').addEventListener('click', async () => {
+  const est = st.blingEst; if (!est) return;
+  const vao = est.itens.filter(it => it.enviar); if (!vao.length) return;
+  if (!confirm(erpTxt(`Marcar ${vao.length} item(ns) como já lançados à mão no Bling?\n\n${vao.map(it => `• ${it.descricao} (${it.quantidade})`).join('\n')}\n\nNada é enviado; eles só saem da lista de pendentes.`))) return;
+  $('blingEstMarcar').disabled = true;
+  try {
+    await q(sb.rpc('marcar_ja_lancado', { p_itens: vao.map(it => it.item_id) }));
+    st.blingEst = null; st.erpMsgs = null; toast('Marcado(s) como já lançado(s).'); await mostrar();
+  } catch (err) { $('blingEstErro').textContent = msgErro(err); $('blingEstMarcar').disabled = false; }
 });
 
 $('chegadaSalvar').addEventListener('click', async () => {
@@ -1730,7 +1786,9 @@ $('chegadaSalvar').addEventListener('click', async () => {
     .map(inp => ({ item_id: +inp.dataset.item, quantidade: parseInt(inp.value, 10), max: +inp.dataset.max, inp }));
   // códigos de barras digitados/bipados (ficam gravados no item)
   const cods = [...document.querySelectorAll('#itensLinhas .cod-barras')].map(inp => ({ id: +inp.dataset.item, cod: inp.value.trim(), inp }));
-  const repetido = cods.find((c, k) => c.cod && cods.findIndex(o => o.cod === c.cod) !== k);
+  // item fora da nota pode repetir o código de um da nota (vieram peças a mais)
+  const daNota = cods.filter(c => !st.itens.find(i => i.item_id === c.id)?.extra);
+  const repetido = daNota.find((c, k) => c.cod && daNota.findIndex(o => o.cod === c.cod) !== k);
   if (repetido) { repetido.inp.focus(); return erro(`O código ${repetido.cod} está em dois itens.`); }
   const mudou = cods.filter(c => c.cod !== (st.itens.find(i => i.item_id === c.id)?.codigo_barras || ''));
   if (!linhas.length && !mudou.length) return erro('Digite quantas peças chegaram de cada item (ou bipe os códigos).');
@@ -1749,6 +1807,64 @@ $('chegadaSalvar').addEventListener('click', async () => {
   $('chegadaSalvar').disabled = false;
 });
 
+// Perfume que veio e não estava na nota (migração 029): entra como item extra, já com a chegada.
+function abrirExtra(cod = '') {
+  st.extraNota = st.nota.id;
+  ['extraDesc', 'extraPreco', 'extraQtd', 'extraMk'].forEach(id => $(id).value = '');
+  $('extraCod').value = cod; $('extraSomar').checked = true; $('extraErro').textContent = '';
+  $('extraCat').innerHTML = opcoesCat(catPadrao());
+  $('extraForm').hidden = false; renderExtra();
+  $('extraForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); $('extraDesc').focus({ preventScroll: true });
+}
+function fecharExtra() { st.extraNota = null; $('extraForm').hidden = true; }
+function lerExtra() {
+  const mkTxt = $('extraMk').value.trim();
+  return { descricao: $('extraDesc').value.trim(), codigo: $('extraCod').value.trim(), categoria: $('extraCat').value, somar: $('extraSomar').checked,
+    preco: $('extraPreco').value.trim() === '' ? NaN : parseValor($('extraPreco').value), qtd: /^\d+$/.test($('extraQtd').value.trim()) ? +$('extraQtd').value : NaN,
+    mk: mkTxt === '' ? null : parseValor(mkTxt) };
+}
+function renderExtra() {
+  const n = st.nota; if (!n) return;
+  const x = lerExtra(), quem = cpPor(n.fornecedor_id)?.nome || '?', fret = n.freteiro_id ? cpPor(n.freteiro_id)?.nome : null;
+  $('extraPrecoLabel').textContent = `Preço unit. (${simNota(n)})`;
+  $('extraSomarTxt').textContent = `Somar na compra (conta de ${quem}). Desmarque se já estava pago.`;
+  $('extraMkCampo').hidden = !fret;
+  if (!(x.preco >= 0) || !(x.qtd > 0)) { $('extraPrev').textContent = 'Entra no pedido com a chegada já registrada, na data da chegada informada acima.'; return; }
+  const faixa = fret ? faixaPara(faixasCat(n.freteiro_id, x.categoria), x.preco) : null;
+  if (fret && x.mk == null && !faixa && x.preco > 0) { $('extraPrev').textContent = `${fret} não tem faixa de markup para esse item: cadastre a faixa ou digite o markup.`; return; }
+  const m = fret ? x.mk ?? num(faixa?.percentual) : 0, custo = arred(x.preco * (1 + m / 100) * num(n.cambio));
+  $('extraPrev').textContent = [fret ? `Markup ${pctFmt(m)}` : '', `custo ${brl(custo)} por peça`, `sugerido ${brl(arredPreco(custo * (1 + sugeridoPct(custo) / 100)))}`,
+    fret ? `comissão de ${fret} ${brl(arred(x.preco * x.qtd * m / 100 * num(n.cambio)))}` : '',
+    x.somar ? `soma ${vNota(x.preco * x.qtd, n)} na conta de ${quem}` : 'não soma na compra'].filter(Boolean).join(' · ');
+}
+$('chegadaExtra').addEventListener('click', () => st.extraNota === st.nota?.id ? fecharExtra() : abrirExtra());
+$('extraFechar').addEventListener('click', fecharExtra);
+$('extraForm').addEventListener('input', renderExtra);
+$('extraForm').addEventListener('change', renderExtra);
+$('extraForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const erro = m => { $('extraErro').textContent = m; }; erro('');
+  const n = st.nota, x = lerExtra();
+  if (!x.descricao) return erro('Escreva o nome do perfume.');
+  if (!(x.preco >= 0)) return erro('Informe o preço unitário.');
+  if (!(x.qtd > 0)) return erro('Informe quantas peças chegaram.');
+  if (x.mk != null && !(x.mk >= 0)) return erro('Markup inválido. Deixe vazio para usar o do freteiro.');
+  const data = $('chegadaData').value.trim() ? lerData('chegadaData') : hojeISO();
+  if (!data) return erro('Data da chegada inválida. Use dia/mês/ano.');
+  // quantidades já digitadas na tabela se perdem ao recarregar
+  if ([...document.querySelectorAll('#itensLinhas .qtd-chegada')].some(i => i.value.trim())) return erro('Há quantidades digitadas na tabela: clique em "Registrar chegada" antes.');
+  const igual = x.codigo && st.itens.find(i => i.codigo_barras === x.codigo && i.qtd_falta > 0);
+  if (igual && !confirm(`"${igual.descricao}" já está na nota com esse código e ainda faltam ${igual.qtd_falta} peça(s).\n\nMesmo assim adicionar como item fora da nota?`)) return;
+  if (!confirm(`Adicionar ${x.qtd} × ${x.descricao} ao pedido, com a chegada em ${dataBR(data)}?\n\n${$('extraPrev').textContent}\n\nNão dá para desfazer.`)) return;
+  $('extraSalvar').disabled = true;
+  try {
+    await q(sb.rpc('adicionar_item_chegada', { p_nota: n.id, p_descricao: x.descricao, p_preco: x.preco, p_qtd: x.qtd, p_categoria: x.categoria,
+      p_codigo: x.codigo || null, p_markup: n.freteiro_id ? x.mk : null, p_somar: x.somar, p_data: data }));
+    fecharExtra(); st.blingEst = null; toast('Item fora da nota adicionado, com a chegada.'); await mostrar();
+  } catch (err) { erro(msgErro(err)); }
+  $('extraSalvar').disabled = false;
+});
+
 // Bipe: o leitor de código de barras "digita" o código e aperta Enter.
 // Código conhecido → +1 no "chegou agora" do item. Desconhecido → pergunta de qual item é.
 function bipar(cod) {
@@ -1758,10 +1874,11 @@ function bipar(cod) {
   const alvo = [...document.querySelectorAll('#itensLinhas .cod-barras')].find(i => i.value.trim() === cod);
   if (!alvo) {
     const livres = st.itens.filter(i => !campoCod(i.item_id)?.value.trim());
-    if (!livres.length) return msg(`O código ${esc(cod)} não é de nenhum item deste pedido.`, true);
+    const btnExtra = `<button type="button" class="btn" id="bipeExtra" data-cod="${esc(cod)}">Não está na nota: adicionar</button>`;
+    if (!livres.length) { $('bipeMsg').innerHTML = `<span class="erro">O código ${esc(cod)} não é de nenhum item deste pedido.</span> ${btnExtra}`; return; }
     $('bipeMsg').innerHTML = `<span class="erro">Código ${esc(cod)} ainda não tem item.</span> É de qual?
       <select id="bipeItem">${livres.map(i => `<option value="${i.item_id}">${esc(i.descricao)}</option>`).join('')}</select>
-      <button type="button" class="btn" id="bipeAssociar" data-cod="${esc(cod)}">Associar e contar</button>`;
+      <button type="button" class="btn" id="bipeAssociar" data-cod="${esc(cod)}">Associar e contar</button> ${btnExtra}`;
     return;
   }
   const id = alvo.dataset.item, item = st.itens.find(i => i.item_id === +id);
@@ -1778,6 +1895,7 @@ $('bipe').addEventListener('keydown', e => {
   e.preventDefault(); bipar($('bipe').value); $('bipe').value = '';
 });
 $('bipeMsg').addEventListener('click', e => {
+  if (e.target.id === 'bipeExtra') return abrirExtra(e.target.dataset.cod);
   if (e.target.id !== 'bipeAssociar') return;
   const cod = e.target.dataset.cod, inp = document.querySelector(`#itensLinhas .cod-barras[data-item="${$('bipeItem').value}"]`);
   if (!inp) return;
@@ -2618,14 +2736,14 @@ $('notaFluxo').addEventListener('click', async e => {
       () => sb.rpc('confirmar_nota', { p_nota: n.id }), 'Pedido confirmado: em trânsito.'],
     notaCancelar: [`Cancelar o pedido ${n.descricao}? Ele continua na lista como cancelado.`,
       () => sb.from('notas_entrada').update({ status: 'cancelada' }).eq('id', n.id), 'Pedido cancelado.'],
-    notaReceber: [`Finalizar a conferência de ${n.descricao}?\n\n${num(r.pecas_faltando) ? (n.freteiro_id ? `${num(r.pecas_faltando)} peça(s) que faltaram viram dívida de ${cpPor(n.freteiro_id)?.nome} (${brl(arred(num(r.falta_usd) * num(n.cambio)))}).` : `${num(r.pecas_faltando)} peça(s) faltaram (pedido sem freteiro: não vira dívida).`) : 'Não falta nenhuma peça.'}`,
+    notaReceber: [`Finalizar a conferência de ${n.descricao}?\n\n${num(r.pecas_faltando) ? (freteiroPagou(n) ? `${num(r.pecas_faltando)} peça(s) não vieram: ${vNota(r.falta_usd, n)} são descontados do que ${cpPor(n.freteiro_id)?.nome} pagou (não vira dívida).` : n.freteiro_id ? `${num(r.pecas_faltando)} peça(s) que faltaram viram dívida de ${cpPor(n.freteiro_id)?.nome} (${brl(arred(num(r.falta_usd) * num(n.cambio)))}).` : `${num(r.pecas_faltando)} peça(s) faltaram (pedido sem freteiro: não vira dívida).`) : 'Não falta nenhuma peça.'}`,
       () => sb.rpc('receber_nota', { p_nota: n.id }), 'Conferência finalizada.'],
     notaEncerrar: [`Encerrar o pedido ${n.descricao}? Depois disso ele não recebe mais chegadas (dá para reabrir).`,
       () => sb.rpc('encerrar_nota', { p_nota: n.id }), 'Pedido encerrado.'],
     // reabrir_nota volta um passo: encerrada → recebida → em_transito (migração 026)
     notaReabrir: [`Reabrir o pedido ${n.descricao}? Ele volta para "Recebido" e aceita chegadas de novo.`,
       () => sb.rpc('reabrir_nota', { p_nota: n.id }), 'Pedido reaberto.'],
-    notaDesfazer: [`Desfazer a conferência de ${n.descricao}? Ele volta para "Em trânsito".${n.freteiro_id && num(r.pecas_faltando) ? `\n\nA dívida de ${cpPor(n.freteiro_id)?.nome} pelas peças que faltaram (${brl(arred(num(r.falta_usd) * num(n.cambio)))}) é cancelada e só volta se você finalizar a conferência com falta.` : ''}`,
+    notaDesfazer: [`Desfazer a conferência de ${n.descricao}? Ele volta para "Em trânsito".${freteiroPagou(n) && num(r.pecas_faltando) ? '\n\nO desconto das peças que não vieram é cancelado e refeito quando você finalizar de novo.' : n.freteiro_id && num(r.pecas_faltando) ? `\n\nA dívida de ${cpPor(n.freteiro_id)?.nome} pelas peças que faltaram (${brl(arred(num(r.falta_usd) * num(n.cambio)))}) é cancelada e só volta se você finalizar a conferência com falta.` : ''}`,
       () => sb.rpc('reabrir_nota', { p_nota: n.id }), 'Conferência desfeita: pedido em trânsito.'],
   };
   const a = acoes[b.id]; if (!a) return;
