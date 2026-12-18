@@ -1,10 +1,10 @@
 {
-  "versao": 20261217160028,
+  "versao": 20261218174859,
   "arquivos": {
     "index.html": "7da6c381433068d179ec875b437493e6b87d5a136abe85724f86e888980c0ed0",
-    "app.js": "184be9f8e9bdb94ef6d14b3835aac08df3bfff8ac0419e7f20f8c8ea5d83478e",
-    "estilo.css": "530b43aea1c79937a6df118e55ef55c67d18915dbcbbd376c2eb28c0476e1d95",
-    "config.js": "7ea30281ae07d6a3bf613798ddc8d7573cc5dba20a703aff9bf81d95ab38a122",
+    "app.js": "2b142c1e250d88ec928d3a2d99dc1b4aa4f93476216312ed10b7bf2e38130608",
+    "estilo.css": "27adb5e10a4291837fe9e99e145515f01eb558f54ea944c5f442798ccf17181c",
+    "config.js": "2af3eb164ff7a94f9aeca081beae9c7e13772f5eb3b6f21e4705f532fe6143e2",
     "img/icone.png": "d90c6ae34270efbf837cb7ece900598a2f60da9c35c18a6deaa159efae173ad8",
     "img/logo-storys.png": "ada5991a5864f92d012f273b25d6e0a02590475fab16053be7d3677f69f6eef4",
     "img/logo-zen.webp": "47ae6d5cee7729307ec48bfac6ccc7add25df6d14fc77d95b9f38cc0008683d3"
