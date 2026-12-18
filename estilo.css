@@ -152,6 +152,10 @@ tr.total-filtro small{display:block;font-weight:400;color:var(--muted);font-size
 .pend-grade b.alerta{color:var(--warn)}
 .fechar{padding:14px;display:flex;flex-direction:column;gap:8px}
 .fechar p{margin:0;font-size:13px;color:var(--muted)}
+.alerta{padding:10px 12px;border-radius:6px;background:var(--warn-soft);color:var(--warn);font-size:13px;margin:0 0 8px}
+.alerta .acoes-form{margin-top:8px}
+.alerta .acoes-form:empty{display:none}
+#mkResumo p+p{margin-top:4px}
 
 /* histórico */
 .hist{list-style:none;margin:0;padding:0}

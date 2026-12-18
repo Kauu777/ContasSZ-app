@@ -1244,6 +1244,10 @@ const faixasDo = fret => st.faixasMk.filter(f => f.freteiro_id === fret);
 // faixas da categoria; se o freteiro não tem nenhuma nela, usa as de perfume (igual ao banco)
 const faixasCat = (fret, cat = 'perfume') => { const fx = faixasDo(fret).filter(f => (f.categoria || 'perfume') === cat); return fx.length || cat === 'perfume' ? fx : faixasCat(fret, 'perfume'); };
 const markupDe = (fret, preco, cat) => num(faixaPara(faixasCat(fret, cat), preco)?.percentual);
+// item que ficou em 0% sem ninguém escolher: markup automático e a faixa do freteiro não existe (ou foi cadastrada depois)
+const faixaItem = (fret, i) => faixaPara(faixasCat(fret, i.categoria || 'perfume'), i.preco_unit_usd);
+const semMarkup = (n, itens) => !n?.freteiro_id ? [] : itens.filter(i => !i.markup_manual && !num(i.markup_pct) && num(i.preco_unit_usd) > 0
+  && (!faixaItem(n.freteiro_id, i) || num(faixaItem(n.freteiro_id, i).percentual) > 0));
 const sugeridoPct = custo => num(faixaPara(st.regrasPreco, custo)?.percentual);
 const atrasado = n => n.previsao_chegada && n.previsao_chegada < hojeISO() && ['aberta', 'em_transito'].includes(n.status);
 
@@ -1298,9 +1302,26 @@ function renderPedForm() {
   $('pedFormAviso').textContent = travado ? 'Pedido já confirmado: freteiro e dólar da compra não mudam mais. Se trocar o fornecedor, o valor da compra passa para a conta do novo.'
     : editar ? 'Ao salvar, o markup dos itens é recalculado pelas faixas do freteiro.'
     : 'Depois de criar, adicione os itens do pedido.';
+  renderFretAviso();
   $('pedListaForn').innerHTML = st.contrapartes.filter(c => c.tipo === 'fornecedor').map(c => `<option value="${esc(c.nome)}">`).join('');
   $('pedListaFret').innerHTML = st.contrapartes.filter(c => c.tipo === 'freteiro').map(c => `<option value="${esc(c.nome)}">`).join('');
 }
+// freteiro escolhido sem faixa de markup: avisa já no formulário
+function renderFretAviso() {
+  const nome = $('pedFret').value.trim(), c = nome ? cpPorNome(nome) : null;
+  const falta = !$('pedSemFret').checked && !!nome && (!c || (c.tipo === 'freteiro' && !faixasDo(c.id).length));
+  $('pedFretAviso').hidden = !falta;
+  if (!falta) return;
+  $('pedFretAviso').innerHTML = c ? `<b>${esc(c.nome)} não tem markup cadastrado.</b> O pedido não confirma sem ele. <button type="button" class="linkcp" data-mk-cad="${c.id}">Cadastrar markup</button>`
+    : `<b>${esc(nome)} é freteiro novo.</b> Depois de criar o pedido, cadastre o markup dele em "Freteiros e markup".`;
+}
+function irCadastrarFaixa(fret) {
+  st.faixaFret = fret; st.faixaCat = catPadrao(); renderFaixas();
+  if (!$('faixaMin').value) $('faixaMin').value = '0';
+  $('faixasPainel').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('faixaPct').focus({ preventScroll: true });
+}
+$('pedFretAviso').addEventListener('click', e => { const b = e.target.closest('[data-mk-cad]'); if (b) irCadastrarFaixa(+b.dataset.mkCad); });
+$('pedFret').addEventListener('input', renderFretAviso);
 function abrirPedForm(modo) {
   st.pedForm = modo; $('pedErro').textContent = '';
   const n = modo === 'editar' ? st.nota : null;
@@ -1384,7 +1405,7 @@ $('pedForm').addEventListener('submit', async e => {
 function renderNota() {
   const n = st.nota;
   ['notaPainel', 'notaMovPainel', 'notaResumoPainel'].forEach(id => $(id).hidden = !n);
-  renderBlingEst();
+  renderBlingEst(); renderMkPrevia();
   if (!n) return;
   const aberta = n.status === 'aberta', chegando = ['em_transito', 'recebida'].includes(n.status);
   const r = st.notas.find(x => x.nota_id === n.id) || {};
@@ -1440,22 +1461,31 @@ function renderNota() {
   // fluxo
   const totalUSD = num(r.total_nota_usd), faltaUSD = num(r.falta_usd);
   let f = '';
+  const semMk = semMarkup(n, st.itens), semFx = semMk.filter(i => !faixaItem(n.freteiro_id, i));
+  const btnCad = `<button type="button" class="btn prim" data-mk-cad="${n.freteiro_id}">Cadastrar markup de ${esc(fret)}</button>`;
+  const btnMk = fret && chegando ? `<button type="button" class="btn" id="notaMarkup">Corrigir markup</button>` : '';
+  const avisoMk = !semMk.length || !(aberta || chegando) ? '' : `<div class="alerta" role="alert"><b>${semMk.length} item(ns) sem o markup de ${esc(fret)} (0%).</b>
+      ${semFx.length ? `${esc(fret)} não tem faixa para ${semFx.length === semMk.length ? 'eles' : `${semFx.length} deles`}. Cadastre a faixa${aberta ? ' (ou digite 0 no markup do item, se for 0% mesmo)' : ''}.`
+        : aberta ? 'A faixa já está cadastrada: recalcule antes de confirmar.' : 'A faixa já está cadastrada: use "Corrigir markup".'}
+      ${chegando ? `Custo, preço sugerido e comissão estão baixos: corrija antes de enviar ao ${ERP().nome}.` : ''}
+      <div class="acoes-form">${semFx.length ? btnCad : aberta ? '<button type="button" class="btn prim" id="notaRecalc">Recalcular markup</button>' : ''}</div></div>`;
   if (aberta) {
     f = `<p>Confirmar tira ${vNota(totalUSD, n)} do crédito em ${fret ? 'dólar' : 'reais'} com ${esc(forn)} (hoje ${vNota(st.saldoFornUSD, n)}, depois ${vNota(num(st.saldoFornUSD) - totalUSD, n)}). Depois de confirmado, itens e preços não mudam mais.</p>
-      <div class="acoes-form"><button type="button" class="btn prim" id="notaConfirmar" ${st.itens.length ? '' : 'disabled'}>Confirmar pedido</button>
+      <div class="acoes-form"><button type="button" class="btn prim" id="notaConfirmar" ${st.itens.length && !semMk.length ? '' : 'disabled'}>Confirmar pedido</button>
       <button type="button" class="btn perigo" id="notaCancelar">Cancelar pedido</button></div>`;
   } else if (n.status === 'em_transito') {
     f = `<p>Registre as chegadas acima (pode ser em partes). Quando terminar a conferência, finalize: ${num(r.pecas_faltando) ? (fret ? `as ${num(r.pecas_faltando)} peça(s) que faltam viram dívida de ${esc(fret)} de ${brl(arred(faltaUSD * num(n.cambio)))}` : `as ${num(r.pecas_faltando)} peça(s) que faltam ficam só anotadas (pedido sem freteiro, não vira dívida)`) : 'não falta nenhuma peça'}.</p>
-      <div class="acoes-form"><button type="button" class="btn prim" id="notaReceber">Finalizar conferência</button></div>`;
+      <div class="acoes-form"><button type="button" class="btn prim" id="notaReceber">Finalizar conferência</button>${btnMk}</div>`;
   } else if (n.status === 'recebida') {
     f = `<p>${num(r.pecas_faltando) ? `Faltam ${num(r.pecas_faltando)} peça(s). Se chegarem, registre acima${fret ? `: a dívida de ${esc(fret)} baixa sozinha` : ''}.` : 'Tudo chegou.'} Encerre quando não esperar mais nada.</p>
       <div class="acoes-form"><button type="button" class="btn prim" id="notaEncerrar">Encerrar pedido</button>
-      <button type="button" class="btn" id="notaDesfazer">Desfazer conferência</button></div>`;
+      <button type="button" class="btn" id="notaDesfazer">Desfazer conferência</button>${btnMk}</div>`;
   } else if (n.status === 'encerrada') {
     f = `<p>Pedido encerrado${n.encerrada_em ? ` em ${new Date(n.encerrada_em).toLocaleDateString('pt-BR')}` : ''}${num(r.pecas_faltando) ? `; ${num(r.pecas_faltando)} peça(s) ${fret ? `ficaram como dívida de ${esc(fret)}` : 'não chegaram'}` : ''}.</p>
       <div class="acoes-form"><button type="button" class="btn" id="notaReabrir">Reabrir pedido</button></div>`;
   } else f = '<p>Pedido cancelado.</p>';
-  $('notaFluxo').innerHTML = f;
+  $('notaFluxo').innerHTML = avisoMk + f;
+  renderMkPrevia();
 
   // resumo
   const cambio = num(n.cambio);
@@ -1559,6 +1589,47 @@ $('chegadaTudo').addEventListener('click', () => {
   document.querySelectorAll('#itensLinhas .qtd-chegada').forEach(inp => inp.value = inp.dataset.max);
 });
 // ---------- Bling fase 3: chegadas → entrada no estoque do Bling ----------
+// Corrigir markup de pedido já confirmado (migração 028): o banco devolve a prévia e, no OK, grava a mesma conta.
+async function abrirMkPrevia(b) {
+  const id = st.nota.id;
+  if (b) b.disabled = true;
+  try {
+    const previa = await q(sb.rpc('corrigir_markup_nota', { p_nota: id, p_gravar: false }));
+    if (st.nota?.id === id) { st.mkPrevia = { nota_id: id, ...previa }; renderMkPrevia(); $('mkPainel').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  } catch (err) { toast(msgErro(err)); }
+  if (b) b.disabled = false;
+}
+function renderMkPrevia() {
+  const p = st.mkPrevia, n = st.nota;
+  if (p && p.nota_id !== n?.id) st.mkPrevia = null;
+  $('mkPainel').hidden = !st.mkPrevia;
+  if (!st.mkPrevia) return;
+  const fret = cpPor(n.freteiro_id)?.nome || '?', muda = (a, b, fmt) => `${fmt(a)} <span aria-label="passa para">→</span> <b>${fmt(b)}</b>`;
+  $('mkErro').textContent = '';
+  $('mkLinhas').innerHTML = p.itens.length ? p.itens.map(i => `<tr><td class="desc">${esc(i.descricao)}</td><td class="v">${muda(i.de, i.para, pctFmt)}</td>
+      <td class="v">${muda(i.custo_de, i.custo_para, brl)}</td><td class="v">${muda(i.sugerido_de, i.sugerido_para, brl)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="vazio">Nada a corrigir: os itens já seguem as faixas atuais do freteiro.</td></tr>';
+  const dif = arred(num(p.comissao_para) - num(p.comissao_de));
+  $('mkResumo').innerHTML = [
+    p.itens.length ? `Comissão de ${esc(fret)} (só do que já chegou): ${muda(p.comissao_de, p.comissao_para, brl)}${dif ? `. O saldo dele muda ${brl(Math.abs(dif))} ${dif > 0 ? 'a pagar a mais' : 'a pagar a menos'}` : ''}.` : '',
+    'Compra, chegadas, dívida por falta e markup digitado à mão não mudam.',
+    p.sem_faixa.length ? `<b class="neg">${p.sem_faixa.length} item(ns) sem faixa de ${esc(fret)}: ${p.sem_faixa.slice(0, 3).map(esc).join(', ')}${p.sem_faixa.length > 3 ? '…' : ''}. Cadastre a faixa e abra de novo.</b>` : '',
+    p.enviados.length ? `<b class="neg">Já enviado(s) ao ${ERP().nome} com o custo antigo: ${p.enviados.map(esc).join(', ')}. Acerte custo, preço e conta a pagar lá à mão.</b>` : '',
+  ].filter(Boolean).map(x => `<p>${x}</p>`).join('');
+  $('mkGravar').disabled = !p.itens.length || p.sem_faixa.length > 0;
+}
+$('mkFechar').addEventListener('click', () => { st.mkPrevia = null; renderMkPrevia(); });
+$('mkGravar').addEventListener('click', async () => {
+  const p = st.mkPrevia; if (!p || p.nota_id !== st.nota?.id) return;
+  if (!confirm(`Corrigir o markup de ${p.itens.length} item(ns) de ${st.nota.descricao}?\n\nComissão de ${cpPor(st.nota.freteiro_id)?.nome}: ${brl(p.comissao_de)} passa para ${brl(p.comissao_para)}.`)) return;
+  $('mkGravar').disabled = true;
+  try {
+    await q(sb.rpc('corrigir_markup_nota', { p_nota: p.nota_id, p_gravar: true }));
+    st.mkPrevia = null; st.blingEst = null;   // revisão de envio aberta estava com o custo antigo
+    toast('Markup corrigido.'); await mostrar();
+  } catch (err) { $('mkErro').textContent = msgErro(err); $('mkGravar').disabled = false; }
+});
+
 // Revisão antes de enviar: produto achado no Bling (código de barras/SKU) ou criado; preço de venda
 // no Bling vira o sugerido do app; custo = custo R$ com markup.
 function renderBlingEst() {
@@ -2534,6 +2605,14 @@ $('impAdicionar').addEventListener('click', async () => {
 $('notaFluxo').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const n = st.nota, r = st.notas.find(x => x.nota_id === n.id) || {};
+  if (b.dataset.mkCad) return irCadastrarFaixa(+b.dataset.mkCad);
+  if (b.id === 'notaMarkup') return abrirMkPrevia(b);
+  if (b.id === 'notaRecalc') {
+    b.disabled = true;
+    try { const qtd = await recalcularMarkup(n.id); toast(`Markup recalculado em ${qtd} item(ns).`); await mostrar(); }
+    catch (err) { toast(msgErro(err)); b.disabled = false; }
+    return;
+  }
   const acoes = {
     notaConfirmar: [`Confirmar o pedido ${n.descricao}?\n\n${vNota(r.total_nota_usd, n)} saem do crédito em ${n.freteiro_id ? 'dólar' : 'reais'} com ${cpPor(n.fornecedor_id)?.nome}. Itens e preços ficam travados.`,
       () => sb.rpc('confirmar_nota', { p_nota: n.id }), 'Pedido confirmado: em trânsito.'],
@@ -2567,9 +2646,25 @@ $('faixaForm').addEventListener('submit', async e => {
     if (!st.faixaFret) { $('faixaErro').textContent = 'Escolha o freteiro (ou crie um em "Novo freteiro").'; return; }
     await q(sb.from('faixas_markup').insert({ freteiro_id: st.faixaFret, categoria: st.faixaCat, valor_minimo: min, inclusivo: $('faixaIncl').checked, percentual: pct }));
     $('faixaMin').value = ''; $('faixaPct').value = ''; $('faixaIncl').checked = true;
-    toast('Faixa adicionada.'); await mostrar();
+    st.mkPrevia = null;   // prévia aberta foi feita com as faixas antigas
+    toast('Faixa adicionada.'); await mostrar(); renderFretAviso();
+    await oferecerRecalculo(st.faixaFret);
   } catch (err) { $('faixaErro').textContent = /duplicate|unique/i.test(msgErro(err)) ? 'Já existe uma faixa começando nesse preço.' : msgErro(err); }
 });
+// faixa nova: pedidos desta loja que ficaram em 0% com esse freteiro
+async function oferecerRecalculo(fret) {
+  const notas = st.notas.filter(n => n.freteiro_id === fret && ['aberta', 'em_transito', 'recebida'].includes(n.status));
+  if (!notas.length) return;
+  const itens = await q(sb.from('notas_itens').select('nota_id,preco_unit_usd,categoria,markup_pct,markup_manual')
+    .in('nota_id', notas.map(n => n.nota_id)).eq('markup_manual', false).eq('markup_pct', 0));
+  const com = notas.filter(n => semMarkup(n, itens.filter(i => i.nota_id === n.nota_id)).some(i => faixaItem(fret, i)));
+  const abertos = com.filter(n => n.status === 'aberta'), conf = com.filter(n => n.status !== 'aberta');
+  if (abertos.length && confirm(`Pedido(s) em aberto com itens em 0%: ${abertos.map(n => n.descricao).join(', ')}.\n\nRecalcular o markup agora?`)) {
+    for (const n of abertos) await recalcularMarkup(n.nota_id);
+    toast('Markup recalculado.'); await mostrar();
+  }
+  if (conf.length) toast(`Já confirmado(s) com 0%: ${conf.map(n => n.descricao).join(', ')}. Abra o pedido e use "Corrigir markup".`);
+}
 $('faixaFret').addEventListener('change', () => { st.faixaFret = +$('faixaFret').value || null; renderFaixas(); });
 $('faixaCat').addEventListener('change', () => { st.faixaCat = $('faixaCat').value; renderFaixas(); });
 $('faixaNovoFret').addEventListener('click', async () => {
@@ -2610,7 +2705,7 @@ $('faixasLista').addEventListener('click', async e => {
   try {
     if (b.dataset.faixaDel) {
       if (!confirm('Remover essa faixa de markup?')) return;
-      await q(sb.from('faixas_markup').delete().eq('id', +b.dataset.faixaDel)); toast('Faixa removida.'); await mostrar();
+      await q(sb.from('faixas_markup').delete().eq('id', +b.dataset.faixaDel)); st.mkPrevia = null; toast('Faixa removida.'); await mostrar();
     }
     if (b.id === 'faixaRecalc') {
       const qtd = await recalcularMarkup(st.nota.id); toast(`Markup recalculado em ${qtd} item(ns).`); await mostrar();

@@ -348,6 +348,7 @@
                 <div class="campo" id="pedFretCampo"><label for="pedFret">Freteiro</label><input id="pedFret" list="pedListaFret" autocomplete="off" placeholder="Escolha ou digite um nome novo"></div>
               </div>
               <datalist id="pedListaForn"></datalist><datalist id="pedListaFret"></datalist>
+              <div class="alerta" id="pedFretAviso" role="status" hidden></div>
               <label class="ajuda" style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="pedSemFret"> Sem freteiro (compra em R$, sem markup e sem comissão)</label>
               <div class="linha">
                 <div class="campo" id="pedCambioCampo" style="flex:0 1 160px"><label for="pedCambio">Dólar da compra (R$)</label><input id="pedCambio" class="num" inputmode="decimal" placeholder="5,40" autocomplete="off"></div>
@@ -436,6 +437,17 @@
             </table></div>
             <div class="fechar" id="notaFluxo" style="border-top:1px solid var(--line)"></div>
           </div>
+          <!-- corrigir markup de pedido confirmado: prévia antes de gravar -->
+          <div class="painel" id="mkPainel" hidden>
+            <div class="painel-cab"><h2>Corrigir markup</h2><div class="filtros"><button type="button" id="mkFechar">Fechar</button></div></div>
+            <div class="tabela-wrap"><table>
+              <thead><tr><th>Item</th><th class="v">Markup</th><th class="v">Custo R$</th><th class="v">Sugerido R$</th></tr></thead>
+              <tbody id="mkLinhas"></tbody>
+            </table></div>
+            <div class="fechar"><div id="mkResumo"></div>
+              <div class="acoes-form"><button type="button" class="btn prim" id="mkGravar">Gravar correção</button><span class="erro" id="mkErro" role="alert"></span></div>
+            </div>
+          </div>
           <!-- Bling fase 3: chegadas → entrada no estoque do Bling -->
           <div class="painel" id="blingEstPainel" hidden>
             <div class="painel-cab"><h2>Estoque no Bling</h2><div class="filtros"><button type="button" id="blingEstPreparar" class="btn prim">Preparar envio</button></div></div>
@@ -501,7 +513,7 @@
               </div>
               <label class="conf"><input type="checkbox" id="faixaIncl" checked> inclui o valor exato (≥)</label>
               <div class="acoes-form"><button class="btn" type="submit">Adicionar faixa</button><span class="erro" id="faixaErro" role="alert"></span></div>
-              <p class="ajuda">Mudar as faixas vale para itens novos. Itens já lançados guardam o markup de quando foram lançados.</p>
+              <p class="ajuda">Mudar as faixas vale para itens novos. Itens já lançados guardam o markup de quando foram lançados; para mudar, use "Recalcular" (pedido aberto) ou "Corrigir markup" (pedido confirmado).</p>
             </form>
           </div>
         </aside>
