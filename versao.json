@@ -1,9 +1,9 @@
 {
-  "versao": 20261219171319,
+  "versao": 20261219173155,
   "arquivos": {
-    "index.html": "2f09793db3e23d01032f417da89389c601d10fce40897e175934ebdc01a7a742",
-    "app.js": "58962e686484a5981b5bdefea17425618d5c4f7c185a17c8318f060ebe89df1a",
-    "estilo.css": "8069e27644187c3a2629a9f5281a447bfff32554dee690fda77157b5c4eb276a",
+    "index.html": "3c20556bf772cff06c189c15ff7ab9edd026c692d76ae2f53dee8fee9e731c5e",
+    "app.js": "e698c7e9a625ebfbef444622f99c2bea94045c37a6536ce0dc8ee68a6433f68a",
+    "estilo.css": "ca6e136bdc81f1188c7e71296f45713c6bf961f6900ce4b697cf0240eb702638",
     "config.js": "2af3eb164ff7a94f9aeca081beae9c7e13772f5eb3b6f21e4705f532fe6143e2",
     "img/icone.png": "d90c6ae34270efbf837cb7ece900598a2f60da9c35c18a6deaa159efae173ad8",
     "img/logo-storys.png": "ada5991a5864f92d012f273b25d6e0a02590475fab16053be7d3677f69f6eef4",

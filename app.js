@@ -1871,33 +1871,91 @@ $('extraForm').addEventListener('submit', async e => {
 // Vendas e estoque vêm prontos de compras_analise (Edge Functions); "a caminho" vem dos pedidos do app.
 const grupoCompras = () => ehStorys() ? 2 : 1;   // a compra da Zen é uma só para Banca e Loja
 const CORES_AP = { preto: 'preto', black: 'preto', pre: 'preto', branco: 'branco', white: 'branco', azul: 'azul', blue: 'azul', azu: 'azul', zul: 'azul', teal: 'azul', verde: 'verde', green: 'verde', vrd: 'verde',
-  roxo: 'roxo', purple: 'roxo', rox: 'roxo', lilas: 'roxo', cinza: 'cinza', gray: 'cinza', grey: 'cinza', prata: 'prata', silver: 'prata', dourado: 'dourado', gold: 'dourado', doura: 'dourado',
+  roxa: 'roxo', preta: 'preto', branca: 'branco', pr: 'preto', aul: 'azul', grafite: 'cinza', vinho: 'bordô', roxo: 'roxo', purple: 'roxo', rox: 'roxo', lilas: 'roxo', cinza: 'cinza', gray: 'cinza', grey: 'cinza', prata: 'prata', silver: 'prata', dourado: 'dourado', gold: 'dourado', doura: 'dourado',
   laranja: 'laranja', orange: 'laranja', lar: 'laranja', rosa: 'rosa', pink: 'rosa', amarelo: 'amarelo', yellow: 'amarelo', vermelho: 'vermelho', red: 'vermelho', titanio: 'titânio', titanium: 'titânio',
   marrom: 'marrom', brown: 'marrom', bordo: 'bordô', iron: 'iron man' };
 // "Celular Xiaomi Pocophone C71 4G 4/128 AZUL" → { modelo: 'poco c71', mem: '4/128', rede: '4G', cor: 'azul' }. Sem memória no nome = null.
+// Serve para o nome do Bling, o do sistema do fornecedor ("CEL XIAOMI POCO C85 DUAL 6.9" 8GB+256GB LTE 50MP/13MP GLOBAL PRETO")
+// e o das listas de WhatsApp ("Not 17 pro Max 512/8 5g verde"). semCor = o texto não diz a cor.
+const coresDe = s => [...new Set(normalizaNome(s).split(/[^a-z]+/).map(p => Object.hasOwn(CORES_AP, p) && CORES_AP[p]).filter(Boolean))];
+const limpaMem = s => s.replace(/(\d)\s*(gb|ram)\b/g, '$1').replace(/(\d{2,4})\s*g\b/g, '$1').replace(/\b(\d{1,2})\s*g(?=\s*[\/+]\s*\d)/g, '$1');
+const RE_MEM = /\b(\d{1,4})\s*[\/+]\s*(\d{1,4})\b/;
 function lerAparelho(nome) {
-  const n = normalizaNome(nome).replace(/pocophone/g, 'poco').replace(/(\d)\s*gb\b/g, '$1').replace(/\+(?=\s|$)/g, ' plus ');
-  const m = n.match(/\b(\d{1,4})\s*[\/+]\s*(\d{1,4})\b/);
+  let n = normalizaNome(nome).replace(/[*_]/g, ' ').replace(/pocophone/g, 'poco').replace(/xiao mi\b|\bxia[a-z]mi\b/g, 'xiaomi').replace(/^\W*ablet\b/, 'tablet').replace(/\bz56/g, '256').replace(/\b1z8/g, '128').replace(/\b5[il]2/g, '512').replace(/\bredime\b/g, 'redmi').replace(/\bnot\b/g, 'note')
+    .replace(/\bouktel\b/g, 'oukitel').replace(/\bhotwan\b/g, 'hotwav').replace(/\b(sm-\w+|rmx\d+)\b/g, ' ')
+    .replace(/\b\d{1,2}([.,]\d{1,2})?\s*(["”“’‘']{1,2}|pol\b)/g, ' ').replace(/\b\d{1,2}\.\d{1,2}\b/g, ' ');
+  n = limpaMem(n).replace(/\+(?=\s|$)/g, ' plus ');
+  const m = n.match(RE_MEM);
   if (!m) return null;
-  const [ram, rom] = [+m[1], +m[2] === 265 ? 256 : +m[2]].sort((a, b) => a - b);
+  const [ram, rom] = [+m[1], +m[2]].map(v => v === 265 ? 256 : v).sort((a, b) => a - b);
   const antes = n.slice(0, m.index), depois = n.slice(m.index + m[0].length);
-  const rede = /\b5g\b/.test(n) ? '5G' : /\b(4g|lte)\b/.test(n) ? '4G' : '';
-  const modelo = antes.replace(/\b(celular|cel|smartphone|tablet|xiaomi|5g|4g|lte|wifi|wi-fi|dual|global|anatel|nfc)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const cor = depois.split(/[^a-z]+/).map(p => CORES_AP[p]).find(Boolean) || depois.trim();
-  return { modelo, mem: `${ram}/${rom}`, rede, cor };
+  const rede = /\b(5g|sg)\b/.test(n) ? '5G' : /\b(4g|lte)\b/.test(n) ? '4G' : '';   // "SG" no sistema do fornecedor = 5G
+  const xiaomi = /\bxiaomi\b/.test(antes);
+  let modelo = antes.replace(/\b(celular|cel|smartphone|tablete?|xiaomi|5g|sg|4g|lte|wifi|wi-fi|dual|ds|global|anatel|nfc|bundle|with|cover|c\/\s*capa|com capa|c\/\s*chip)\b/g, ' ')
+    .replace(/[^a-z0-9. ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  modelo = modelo.replace(/^mi ?(?=\d)/, '').replace(/^poco (pad )?([a-z]) (\d)/, 'poco $1$2$3');
+  if (/^note \d/.test(modelo)) modelo = (+modelo.match(/\d+/)[0] >= 50 ? 'realme ' : 'redmi ') + modelo;   // Note 60/70/80 é Realme; Note 12 a 17 é Redmi
+  else if (xiaomi && /^(a\d|\d+c\b)/.test(modelo)) modelo = 'redmi ' + modelo;
+  if (/\bpad\b/.test(modelo)) {
+    modelo = modelo.replace(/ (9|10|11|12)$/, '');
+    if (/\bcapa\b|\bcover\b/.test(n)) modelo += ' com capa';
+    if (/\bchip\b/.test(n)) modelo += ' com chip';
+  }
+  const cores = coresDe(depois);
+  return { modelo, mem: `${ram}/${rom}`, rede, cor: cores[0] || depois.trim(), semCor: !cores.length };
+}
+// Lista de preços de WhatsApp: cada um escreve de um jeito (cor na mesma linha, cores embaixo, preço por cor, memória invertida).
+// Sai um item por cor: { descricao, qtd, preco }. O título da seção ("REALME") entra no nome quando a linha não diz a marca.
+const MARCAS_AP = [['xiaomi', /xiao ?mi|\bredmi\b|\bpoco\b/], ['realme', /realme/], ['hotwav', /hotwa[vn]/], ['oukitel', /ou?kitel|ouktel/], ['itel', /\bitel\b/], ['doogee', /doogee/], ['samsung', /samsung/], ['amazon', /amazon/],
+  ['honor', /honor/], ['motorola', /motorola/], ['positivo', /positivo/], ['nokia', /nokia/], ['lg', /\blg\b/], ['cat', /\bcat\b/], ['blu', /\bblu\b/], ['apple', /iphone|apple|\bipad\b/], ['infinix', /infinix/], ['tecno', /\btecno\b/], ['jepk', /jepk/]];
+function lerListaPrecos(texto) {
+  const itens = []; let marca = '', atual = null;
+  const marcaDe = s => MARCAS_AP.find(([, re]) => re.test(normalizaNome(s)))?.[0] || '';
+  const solta = () => { if (atual && !atual.saiu && atual.preco > 0) itens.push({ descricao: atual.nome, qtd: NaN, preco: atual.preco }); atual = null; };
+  const poe = (nome, cor, preco) => { if (preco > 0) itens.push({ descricao: `${nome}${cor ? ' ' + cor : ''}`, qtd: NaN, preco }); };
+  for (const bruta of String(texto).split(/\r?\n/)) {
+    let l = bruta.replace(/[*_~`]/g, ' ').replace(/[^\p{L}\p{N}\p{P}\p{Zs}$+]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!/[\p{L}\d]/u.test(l) || /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(l)) continue;
+    // preço no fim: "R$ 850,00", "$ 1520", "-1230", "- 970 (1peça)", "750,00"
+    const mp = l.match(/(?:(?:r|us|u)?\$\s*|[-–—]\s*)(\d[\d.,]*)\s*(?:\([^)]*\))?\s*$/i) || l.match(/\s(\d{1,3}(?:[.,]\d{3})*[.,]\d{2})\s*$/);
+    const preco = mp ? lerPrecoNota(mp[1].replace(/[.,]$/, '')) : NaN;
+    if (mp) l = l.slice(0, mp.index).trim();
+    const n = limpaMem(normalizaNome(l)), temMem = RE_MEM.test(n);
+    const cores = coresDe(temMem ? n.slice(n.match(RE_MEM).index) : n);
+    const resto = n.replace(/\([^)]*\)/g, ' ').split(/[^a-z]+/).filter(p => p.length > 1 && !Object.hasOwn(CORES_AP, p));
+    if (temMem) {   // linha de produto
+      solta();
+      const m = marcaDe(l), nome = !m && marca ? `${marca} ${l}` : l;
+      if (!cores.length) { atual = { nome, preco, saiu: false }; continue; }
+      const base = nome.split(/\s+/).filter(p => !coresDe(p).length || /[\d]/.test(p)).join(' ');
+      cores.forEach(c => poe(base, c, preco));
+      atual = { nome: base, preco, saiu: true };
+    } else if (atual && cores.length && !resto.length) {   // cor(es) do produto de cima, às vezes com preço próprio
+      cores.forEach(c => poe(atual.nome, c, preco > 0 ? preco : atual.preco)); atual.saiu = true;
+    } else if (preco > 0 && resto.length) {   // sem memória: perfume, acessório, celular simples
+      solta(); itens.push({ descricao: !marcaDe(l) && marca && !/\s/.test(l) ? `${marca} ${l}` : l, qtd: NaN, preco });
+    } else if (/^\(/.test(l) && atual) continue;   // "(C/nfc)"
+    else if (!mp) { const m = marcaDe(l); if (m && !/sabor/i.test(l)) { solta(); marca = m; } }   // título da seção
+  }
+  solta();
+  return itens;
 }
 const mesmoAparelho = (a, b) => a && b && a.modelo === b.modelo && a.mem === b.mem && a.cor === b.cor && (!a.rede || !b.rede || a.rede === b.rede);
 
 async function carregarCompras() {
   const g = grupoCompras(), emps = ehStorys() ? [2] : [1, 3];
-  const [regra, an, notas] = await Promise.all([
+  const [regra, an, notas, cotacoes, apelidos, faixas] = await Promise.all([
     q(sb.from('compras_regras').select('*').eq('id', g).maybeSingle()),
     q(sb.from('compras_analise').select('*').eq('id', g).maybeSingle()),
     q(sb.from('notas_entrada').select('id,descricao,status').in('empresa_id', emps).in('status', ['aberta', 'em_transito'])),
+    q(sb.from('compras_cotacoes').select('*').eq('grupo', g).is('arquivada_em', null).order('id', { ascending: false }).limit(100)),
+    q(sb.from('compras_apelidos').select('texto,chave').eq('grupo', g)),
+    q(sb.from('faixas_markup').select('*').order('valor_minimo')),
   ]);
+  st.faixasMk = faixas;
   const itens = notas.length ? await q(sb.from('notas_itens_calc').select('item_id,nota_id,descricao,codigo_barras,qtd_falta').in('nota_id', notas.map(n => n.id)).gt('qtd_falta', 0)) : [];
-  if (st.cmp?.g !== g) st.cmpQtd = {};   // outra loja: as quantidades marcadas não valem
-  st.cmp = { g, regra, an, notas, itens };
+  if (st.cmp?.g !== g) { st.cmpQtd = {}; st.cot = null; cotStatus(''); }   // outra loja: quantidades marcadas e cotação não salva não valem
+  st.cmp = { g, regra, an, notas, itens, cotacoes, apelidos };
   calcularCompras();
 }
 // quanto comprar = venda por dia × (prazo + dias de estoque) − estoque − o que já vem
@@ -1955,10 +2013,11 @@ function cmpVisiveis() {
     && (!b || b.split(' ').every(p => normalizaNome(`${l.nome} ${l.variacao || ''} ${l.codigo}`).includes(p))));
 }
 function renderCompras() {
-  const painel = st.cmpAba === 'painel';
-  document.querySelectorAll('#cmpAbas button').forEach(b => b.setAttribute('aria-pressed', (b.dataset.a === 'painel') === painel));
-  $('cmpPainel').hidden = !painel; $('cmpLista').hidden = painel; $('cmpDica').hidden = true;
-  if (painel) renderCmpPainel();
+  const aba = st.cmpAba || 'lista';
+  document.querySelectorAll('#cmpAbas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === aba));
+  $('cmpPainel').hidden = aba !== 'painel'; $('cmpLista').hidden = aba !== 'lista'; $('cmpCot').hidden = aba !== 'cotar'; $('cmpDica').hidden = true;
+  if (aba === 'painel') renderCmpPainel();
+  if (aba === 'cotar') renderCotacoes();
   const { regra, an } = st.cmp || {}, d = an?.dados, zen = !ehStorys();
   $('cmpPrazo').value = regra?.prazo ?? ''; $('cmpCobertura').value = regra?.cobertura ?? '';
   $('cmpQuando').textContent = !regra ? 'Rode a migração 030 no Supabase.' : !an ? `Ainda não li as vendas do ${ERP().nome}. Clique em "Atualizar".`
@@ -1987,7 +2046,7 @@ function renderCompras() {
   }).join('') || `<tr><td colspan="7" style="color:var(--muted)">${an ? 'Nada aqui com esse filtro.' : 'Sem leitura ainda.'}</td></tr>`;
   if (linhas.length > max) $('cmpLinhas').insertAdjacentHTML('beforeend', `<tr><td colspan="7" style="color:var(--muted)">Mostrando os primeiros ${max} de ${linhas.length}. Use a busca.</td></tr>`);
   $('cmpSoltos').hidden = !st.cmpSoltos?.length;
-  if (st.cmpSoltos?.length) $('cmpSoltos').innerHTML = `<b>${st.cmpSoltos.length} item(ns) de pedidos em andamento não bateram com nenhum produto com estoque ou venda recente no ${ERP().nome}</b> (modelo novo ou nome diferente) e não descontam da sugestão:<br>${st.cmpSoltos.map(i => `${esc(i.descricao)} (${i.qtd_falta}) · ${esc(i.nota)}${i.duvida ? ' · mais de um parecido' : ''}`).join('<br>')}`;
+  if (st.cmpSoltos?.length) $('cmpSoltos').innerHTML = `<b>${st.cmpSoltos.length} item(ns) já comprados e a caminho que não aparecem na lista</b>, porque estão sem estoque e sem venda recente no ${ERP().nome} (ou com outro nome). Não precisa fazer nada, só não compre de novo:<br>${st.cmpSoltos.map(i => `${esc(i.descricao)} (${i.qtd_falta}) · ${esc(i.nota)}${i.duvida ? ' · mais de um parecido' : ''}`).join('<br>')}`;
   renderCmpTotal();
 }
 function renderCmpTotal() {
@@ -2084,6 +2143,320 @@ $('cmpTiles').addEventListener('click', e => { const b = e.target.closest('[data
   ['pointerleave', 'focusout'].forEach(t => $('cmpPainel').addEventListener(t, some));
   window.addEventListener('scroll', some, { passive: true });
 }
+
+// ---------- Compras: aba Cotações (custo final por fornecedor x meu preço x concorrentes) ----------
+const CMP_SCRIPTS = {
+  pdf: ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e', () => window.pdfjsLib],
+  xlsx: ['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT', () => window.XLSX],
+};
+// baixado só quando a pessoa manda um PDF ou planilha; o integrity recusa arquivo diferente do testado
+function cmpScript(qual) {
+  const [src, integrity, pronto] = CMP_SCRIPTS[qual];
+  if (pronto()) return Promise.resolve();
+  return new Promise((ok, falha) => {
+    const s = document.createElement('script'); s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = () => { s.remove(); falha(new Error(`Não consegui baixar o leitor de ${qual === 'pdf' ? 'PDF' : 'planilha'}. Confira a internet.`)); };
+    document.head.append(s);
+  });
+}
+// coluna cortada na borda do print ("4 | 1618334 | CEL ...") não é do produto
+const semColunaCortada = t => t.replace(/^[^\p{L}\d\n]*\S{1,2}[ |]+(?=\d{6,}[ |])/gmu, '').replace(/^[^\p{L}\d\n]*(T?O?TAL)(?=[.: ])/gmu, 'TOTAL');
+// erros típicos do leitor de imagem: rodapé ("P$ 54,883,000") virando produto e quantidade grudada no nome ("... SG 2 | 431 | 40")
+function acertaOcr(itens) {
+  return itens.filter(i => !/^.{0,3}\$/.test(i.descricao)).map(i => {
+    const m = i.qtd >= 100 && i.preco < i.qtd && i.descricao.match(/^(.*\D) (\d{1,2})$/);
+    return m ? { ...i, descricao: m[1], qtd: +m[2], preco: i.qtd, revisar: true, motivo: 'quantidade e preço deduzidos; confira' } : i;
+  });
+}
+// texto → itens, pelo formato que mais entender
+function lerTextoPrecos(txt) {
+  const colada = lerListaColada(txt);
+  if (colada?.length) return colada;
+  const nota = lerLinhasNota(semColunaCortada(txt)).filter(i => !i.ilegivel), lista = lerListaPrecos(txt);
+  return nota.filter(i => i.qtd > 0 && (i.codigo || i.confere)).length >= Math.max(1, lista.length * 0.5) ? nota : lista;
+}
+// planilha: acha a linha de títulos (produto/preço); sem títulos, lê cada linha como texto
+function lerPlanilha(linhas) {
+  const acha = (l, re) => l.findIndex(c => re.test(normalizaNome(c)));
+  const T = { d: /^(produto|descri|nome|item|modelo|mercadoria|nombre)/, p: /^(preco|pr\.? ?unit|valor|unit|price|custo|us\$|r\$)/, q: /^(qtd|qtde|quant|cant)/, c: /^(cod|ean|sku|barra|ref|gtin)/ };
+  const cab = linhas.findIndex(l => acha(l, T.d) >= 0 && acha(l, T.p) >= 0);
+  if (cab < 0) return lerTextoPrecos(linhas.map(l => l.filter(c => String(c).trim()).map(c => typeof c === 'number' && !Number.isInteger(c) ? c.toFixed(2) : c).join(' ')).join('\n'));
+  const k = Object.fromEntries(Object.entries(T).map(([n, re]) => [n, acha(linhas[cab], re)]));
+  const numero = v => typeof v === 'number' ? v : /\d/.test(v ?? '') ? lerPrecoNota(v) : NaN;
+  return linhas.slice(cab + 1).filter(l => /\p{L}{2}/u.test(String(l[k.d] ?? '')) && numero(l[k.p]) > 0)
+    .map(l => ({ codigo: k.c >= 0 ? String(l[k.c] ?? '').trim() : '', descricao: String(l[k.d]).trim(), qtd: k.q >= 0 ? numero(l[k.q]) : NaN, preco: numero(l[k.p]) }));
+}
+// PDF com texto: junta as palavras da mesma altura em linhas. PDF escaneado: vira imagem e vai para o leitor de fotos.
+async function lerPdf(arq, status) {
+  await cmpScript('pdf');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({ data: await arq.arrayBuffer(), isEvalSupported: false }).promise;
+  if (pdf.numPages > 30) throw new Error('PDF com mais de 30 páginas. Mande só as páginas da cotação.');
+  let texto = ''; const imagens = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    status(`Lendo PDF: página ${p} de ${pdf.numPages}...`);
+    const pag = await pdf.getPage(p), linhas = [];
+    for (const i of (await pag.getTextContent()).items) {
+      if (!i.str.trim()) continue;
+      const y = i.transform[5], l = linhas.find(x => Math.abs(x.y - y) < 3);
+      if (l) l.t.push([i.transform[4], i.str]); else linhas.push({ y, t: [[i.transform[4], i.str]] });
+    }
+    if (linhas.length) { texto += linhas.sort((a, b) => b.y - a.y).map(l => l.t.sort((a, b) => a[0] - b[0]).map(x => x[1]).join(' ')).join('\n') + '\n'; continue; }
+    const v = pag.getViewport({ scale: 2 }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+    await pag.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; imagens.push(c);
+  }
+  return { itens: texto ? lerTextoPrecos(texto) : [], imagens };
+}
+
+const cotNova = tipo => ({ tipo: tipo || st.cot?.tipo || 'fornecedor', itens: [], total: null });
+const cotStatus = t => { $('cotStatus').hidden = !t; $('cotStatus').textContent = t || ''; };
+async function cotLer(arquivos, texto) {
+  $('cotErro').textContent = '';
+  const bts = ['cotArqBtn', 'cotLer'].map($), dona = st.cot, novos = [];
+  bts.forEach(b => { b.disabled = true; });
+  try {
+    if (texto) novos.push(...lerTextoPrecos(texto));
+    const fotos = []; let total = 0;
+    for (const a of arquivos || []) {
+      if (a.size > 25e6) throw new Error(`"${a.name}" é grande demais (máximo 25 MB).`);
+      if (a.type.startsWith('image/')) fotos.push(a);
+      else if (a.type === 'application/pdf' || /\.pdf$/i.test(a.name)) { const r = await lerPdf(a, cotStatus); novos.push(...r.itens); fotos.push(...r.imagens); }
+      else if (/\.(xlsx?|ods|csv)$/i.test(a.name)) {
+        cotStatus('Lendo planilha...'); await cmpScript('xlsx');
+        const wb = XLSX.read(await a.arrayBuffer());
+        for (const n of wb.SheetNames) novos.push(...lerPlanilha(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' })));
+      } else if (a.type.startsWith('text/') || /\.txt$/i.test(a.name)) novos.push(...lerTextoPrecos(await a.text()));
+      else throw new Error(`Não sei ler "${a.name}". Use foto, PDF, planilha ou texto.`);
+    }
+    // uma imagem por vez: cada uma tem o seu total no rodapé
+    for (const f of fotos) { const r = await ocrFotos([f], cotStatus, semColunaCortada); novos.push(...acertaOcr(r.itens)); total += r.total?.total || 0; }
+    if (st.cot !== dona) return cotStatus('');   // trocou de loja ou descartou no meio da leitura
+    const { itens, removidos } = tirarRepetidos(novos.map(i => ({ codigo: i.codigo || '', descricao: i.descricao, qtd: i.qtd, preco: i.preco, revisar: !!i.revisar, motivo: i.motivo || '', ok: true })), st.cot.itens);
+    st.cot.itens.push(...itens);
+    if (total) st.cot.total = (st.cot.total || 0) + total;
+    cotStatus(itens.length ? `${itens.length} linha(s) lida(s).${removidos ? ` ${removidos} repetida(s) tirada(s).` : ''} Confira antes de salvar.` : 'Não encontrei produtos com preço. Tente uma imagem mais nítida ou cole o texto.');
+    if (itens.length) $('cotTexto').value = '';
+  } catch (err) { cotStatus(''); $('cotErro').textContent = msgErro(err); }
+  finally { bts.forEach(b => { b.disabled = false; }); if (st.cot) cotRevisao(); }
+}
+
+// "Eau de Parfum", "EDP" etc. não dizem qual perfume é e atrapalham a comparação dos nomes
+const semEnfeite = s => normalizaNome(s).replace(/\b(eau|de|parfum|perfume|toilette|edp|edt|spray)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+// de qual produto é o nome da cotação. ls = produtos do Bling/GestãoClick; ap = aparelho sem cadastro; talvez = parecido, a pessoa confirma
+function cotReconhecer(itens) {
+  const { porChave, porCod, porNome, porModelo, apelidos, quase } = st.cmpIdx;
+  const diz5g = itens.some(i => /\b(5g|sg)\b/i.test(i.d));
+  return itens.map(i => {
+    const nome = normalizaNome(i.d), certo = porChave.get(apelidos.get(nome)) || (i.c && porCod.get(String(i.c).replace(/^0+/, ''))) || porNome.get(nome);
+    if (certo) return { ls: [certo], ap: certo.ap };
+    if (!ehStorys()) {
+      if (!quase.has(nome)) {
+        let m = null, n = 0; const alvo = semEnfeite(i.d);
+        for (const l of st.cmpLinhas) { const s = parecido(l.limpo ??= semEnfeite(l.nome), alvo); if (s > n) { n = s; m = l; } }
+        quase.set(nome, n >= 0.5 ? m : null);
+      }
+      return { ls: [], talvez: quase.get(nome) };
+    }
+    const ap = lerAparelho(i.d);
+    if (!ap) return { ls: [] };
+    // lista que marca o 5G: sem nada escrito é 4G
+    if (!ap.rede && diz5g && !/\bpad\b/.test(ap.modelo)) ap.rede = '4G';
+    const irmaos = (porModelo.get(`${ap.modelo}|${ap.mem}`) || []).filter(l => !ap.rede || !l.ap.rede || l.ap.rede === ap.rede);
+    return { ls: ap.semCor ? irmaos : irmaos.filter(l => l.ap.cor === ap.cor), ap };   // sem cor: o preço vale para todas
+  });
+}
+function cotIndices() {
+  const linhas = st.cmpLinhas || [], porModelo = new Map();
+  for (const l of linhas) if (l.ap) { const k = `${l.ap.modelo}|${l.ap.mem}`; porModelo.set(k, [...(porModelo.get(k) || []), l]); }
+  st.cmpIdx = { porModelo, quase: new Map(), porChave: new Map(linhas.map(l => [l.chave, l])), porCod: new Map(linhas.filter(l => /^\d{5,}$/.test(l.codigo || '')).map(l => [l.codigo.replace(/^0+/, ''), l])),
+    porNome: new Map(linhas.map(l => [normalizaNome(`${l.nome} ${l.variacao || ''}`), l])), apelidos: new Map((st.cmp.apelidos || []).map(a => [a.texto, a.chave])) };
+}
+// custo final em R$: preço × dólar + markup do freteiro (mesma conta do pedido)
+function cotCusto(c, preco) {
+  if (c.moeda === 'BRL') return { custo: num(preco), mk: 0, semFaixa: false };
+  const faixa = c.freteiro_id ? faixaPara(faixasCat(c.freteiro_id, c.categoria), preco) : null, mk = num(faixa?.percentual);
+  return { custo: arred(num(preco) * num(c.cambio) * (1 + mk / 100)), mk, semFaixa: !!c.freteiro_id && !faixa };
+}
+const cotDias = c => Math.round((new Date(hojeISO() + 'T12:00') - new Date(new Date(c.criado_em).toLocaleDateString('sv') + 'T12:00')) / 864e5);
+const cotOrigem = d => d.match(/\((br|us)\)|\b(us|br)\s*$/i)?.slice(1).find(Boolean)?.toUpperCase() || '';
+function cotComparar() {
+  cotIndices();
+  const porK = new Map(), soltos = [], conc = new Map(), vistos = new Set();
+  const linhaDe = (l, ap) => {
+    const k = l ? l.chave : `novo|${ap.modelo}|${ap.mem}|${ap.rede}|${ap.semCor ? '' : ap.cor}`;
+    if (!porK.has(k)) porK.set(k, { k, l, ap, ofertas: [] });
+    return porK.get(k);
+  };
+  for (const c of st.cmp.cotacoes || []) {   // da mais nova para a mais velha
+    const nome = normalizaNome(c.concorrente);
+    if (c.tipo === 'concorrente' && vistos.has(nome)) continue;   // vale só a última lista de cada concorrente
+    const rec = cotReconhecer(c.itens);
+    if (c.tipo === 'concorrente') {
+      vistos.add(nome);
+      rec.forEach((r, j) => {
+        const poe = (k, cor) => conc.set(k, [...(conc.get(k) || []), { nome: c.concorrente, p: num(c.itens[j].p), cor, dias: cotDias(c) }]);
+        if (r.ap) poe(`${r.ap.modelo}|${r.ap.mem}|${r.ap.rede || r.ls[0]?.ap?.rede || ''}`, r.ap.semCor ? '' : r.ap.cor);
+        else r.ls.forEach(l => poe(l.chave, ''));
+      });
+      continue;
+    }
+    rec.forEach((r, j) => {
+      const i = c.itens[j], origem = cotOrigem(i.d);
+      if (!r.ls.length && !r.ap) return soltos.push({ c, i, talvez: r.talvez });
+      for (const x of r.ls.length ? r.ls.map(l => linhaDe(l, l.ap)) : [linhaDe(null, r.ap)]) {
+        // já tem preço mais novo do mesmo fornecedor, freteiro e origem
+        if (x.ofertas.some(o => o.c !== c && o.c.fornecedor_id === c.fornecedor_id && o.c.freteiro_id === c.freteiro_id && o.origem === origem)) continue;
+        x.ofertas.push({ c, preco: num(i.p), qtd: i.q, origem, ...cotCusto(c, i.p) });
+      }
+    });
+  }
+  const min = num(st.cmp.regra?.margem_min ?? 2);
+  const fecha = x => {
+    x.ofertas.sort((a, b) => a.semFaixa - b.semFaixa || a.custo - b.custo);
+    const ap = x.ap, todos = ap ? conc.get(`${ap.modelo}|${ap.mem}|${ap.rede || ''}`) || (ap.rede && conc.get(`${ap.modelo}|${ap.mem}|`)) || [] : conc.get(x.l?.chave) || [];
+    const mesma = todos.filter(o => !o.cor || !ap || o.cor === ap.cor), base = mesma.length ? mesma : todos;
+    x.conc = base.length ? base.reduce((a, b) => b.p < a.p ? b : a) : null; x.outraCor = !!x.conc && !mesma.length;
+    x.meu = num(x.l?.preco); x.ref = Math.min(x.meu || Infinity, x.conc?.p || Infinity);
+    const o = x.ofertas[0];
+    x.margem = o && !o.semFaixa && isFinite(x.ref) ? (x.ref - o.custo) / o.custo * 100 : null;
+    x.sinal = !o ? 'falta' : o.semFaixa ? 'faixa' : x.margem == null ? 'sempreco' : x.margem >= min - 1e-9 ? 'sim' : 'nao';
+    return x;
+  };
+  for (const l of st.cmpLinhas) if (cmpQtd(l) > 0) linhaDe(l, l.ap);   // o que precisa comprar e ninguém cotou também aparece
+  st.cotLinhas = [...porK.values()].map(fecha); st.cotSoltos = soltos;
+}
+const cotDolarTxt = c => num(c.cambio).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const cotNome = x => x.ap ? `${x.ap.modelo} ${x.ap.mem}${x.ap.rede ? ' ' + x.ap.rede : ''}`.replace(/\b[a-z]/g, c => c.toUpperCase()) + (x.ap.semCor && !x.l ? '' : ` ${x.ap.cor}`) : `${x.l.nome}${x.l.variacao ? ` (${x.l.variacao})` : ''}`;
+const cotQuem = c => c.tipo === 'concorrente' ? c.concorrente : cpPor(c.fornecedor_id)?.nome || 'Fornecedor';
+
+function cotRevisao() {
+  const its = st.cot.itens, forn = st.cot.tipo === 'fornecedor';
+  $('cotRevisao').hidden = !its.length; if (!its.length) { $('cotLinhas').innerHTML = ''; return; }
+  if (!st.cmpIdx) cotIndices();
+  const rec = cotReconhecer(its.map(i => ({ d: i.descricao, c: i.codigo })));
+  $('cotLinhas').innerHTML = its.map((x, k) => { const r = rec[k];
+    const eh = r.ls.length ? `<span class="pill ok">${r.ls.length > 1 ? `${r.ls.length} produtos` : esc(cotNome({ l: r.ls[0], ap: r.ls[0].ap }))}</span>` : r.ap ? '<span class="pill semcom">sem cadastro</span>' : '<span class="pill pend">não reconhecido</span>';
+    return `<tr data-k="${k}" class="${x.ok ? '' : 'desligado'} ${x.revisar || !(x.preco > 0) ? 'revisar' : ''}"><td><input type="checkbox" data-f="ok" ${x.ok ? 'checked' : ''} aria-label="Incluir"></td>
+      <td><input class="imp-in" data-f="descricao" value="${esc(x.descricao)}" style="width:100%;min-width:260px" aria-label="Produto">${x.motivo ? `<small class="motivo">${esc(x.motivo)}</small>` : ''}</td><td>${eh}</td>
+      <td class="v" ${forn ? '' : 'hidden'}><input class="imp-in num" data-f="qtd" value="${x.qtd > 0 ? x.qtd : ''}" inputmode="numeric" style="width:58px;text-align:right" aria-label="Quantidade"></td>
+      <td class="v"><input class="imp-in num" data-f="preco" value="${x.preco > 0 ? esc(paraCampo(x.preco)) : ''}" placeholder="?" inputmode="decimal" style="width:92px;text-align:right" aria-label="Preço"></td></tr>`; }).join('');
+  $('cotThQtd').hidden = !forn; $('cotTodos').checked = its.every(x => x.ok);
+  cotTotal();
+}
+function cotTotal() {
+  const sel = st.cot.itens.filter(x => x.ok), soma = sel.reduce((t, x) => t + (x.qtd > 0 && x.preco > 0 ? x.qtd * x.preco : 0), 0), T = st.cot.total, m = $('cotTotalMsg');
+  $('cotSalvar').textContent = `Salvar ${sel.length} item(ns)`; m.className = 'ajuda'; m.textContent = '';
+  if (!T || st.cot.tipo !== 'fornecedor') return;
+  const bate = centavos(T) === centavos(soma), f = v => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  m.className = `ajuda ${bate ? 'certo' : 'erro'}`; m.textContent = bate ? `✓ A soma bate com o total da imagem (${f(T)}).` : `A soma dá ${f(soma)} e o total da imagem é ${f(T)}. Confira quantidades e preços.`;
+}
+function renderCotacoes() {
+  st.cot ??= cotNova();
+  const forn = st.cot.tipo === 'fornecedor', real = $('cotMoeda').value === 'BRL', cps = st.contrapartes.filter(c => c.ativo !== false);
+  document.querySelectorAll('#cotTipo button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === st.cot.tipo));
+  document.querySelectorAll('#cotForm [data-so]').forEach(e => { const s = e.dataset.so; e.hidden = s === 'conc' ? forn : !forn || (s === 'usd' && real) || (s === 'zen' && (ehStorys() || real)); });
+  const opc = (id, tipos, vazio) => { const v = $(id).value; $(id).innerHTML = `<option value="">${vazio}</option>${cps.filter(c => tipos.includes(c.tipo)).map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}`; $(id).value = v; };
+  opc('cotForn', ['fornecedor', 'freteiro'], 'Escolha…'); opc('cotFret', ['freteiro'], 'Sem freteiro');
+  const cat = $('cotCat'); if (cat.dataset.g !== String(grupoCompras())) { cat.dataset.g = grupoCompras(); cat.innerHTML = catsDaLoja().map(c => `<option value="${c}">${c[0].toUpperCase() + c.slice(1)}</option>`).join(''); }
+  const cots = st.cmp?.cotacoes || [];
+  $('cotConcLista').innerHTML = [...new Set(cots.filter(c => c.tipo === 'concorrente').map(c => c.concorrente))].map(n => `<option value="${esc(n)}">`).join('');
+  if (document.activeElement !== $('cotMargem')) $('cotMargem').value = paraCampo(num(st.cmp?.regra?.margem_min ?? 2));
+  if (!st.cmp?.regra) return;
+  cotComparar(); cotRevisao();
+
+  const jaTem = new Set();
+  $('cotAtivas').innerHTML = cots.map(c => { const d = cotDias(c), k = normalizaNome(c.concorrente), velha = c.tipo === 'concorrente' && jaTem.has(k); if (c.tipo === 'concorrente') jaTem.add(k);
+    const info = c.tipo === 'concorrente' ? `concorrente${velha ? ' · já tem lista mais nova, esta não conta' : ''}` : c.moeda === 'BRL' ? 'em R$' : `dólar ${cotDolarTxt(c)} · ${c.freteiro_id ? `frete ${esc(cpPor(c.freteiro_id)?.nome || '')}` : 'sem freteiro'}`;
+    return `<li><div><b>${esc(cotQuem(c))}</b><small>${info} · ${c.itens.length} item(ns)</small></div><span class="pill ${d > 3 ? 'pend' : 'semcom'}">${d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`}</span>
+      ${c.moeda === 'USD' ? `<button type="button" class="btn" data-dolar="${c.id}">Mudar dólar</button>` : ''}<button type="button" class="btn" data-arq="${c.id}">Tirar</button></li>`; }).join('') || '<li class="vazio">Nenhuma ainda. Adicione a primeira cotação acima.</li>';
+
+  const rot = l => `${l.nome}${l.variacao ? ` ${l.variacao}` : ''} [${l.chave}]`, so = st.cotSoltos;
+  $('cotSoltos').hidden = !so.length;
+  $('cotProdutos').innerHTML = so.length ? st.cmpLinhas.map(l => `<option value="${esc(rot(l))}">`).join('') : '';
+  $('cotSoltosLinhas').innerHTML = so.slice(0, 100).map((s, k) => `<li data-k="${k}"><span>${esc(s.i.d)}<small>${esc(cotQuem(s.c))}</small></span><input class="imp-in" list="cotProdutos" placeholder="Qual produto é?" aria-label="Produto de ${esc(s.i.d)}" value="${s.talvez ? esc(rot(s.talvez)) : ''}"><button type="button" class="btn" data-ligar>É este</button></li>`).join('');
+  renderCotTabela();
+}
+function renderCotTabela() {
+  if (!st.cotLinhas) return;
+  const f = st.cotFiltro || 'comprar', b = normalizaNome($('cotBusca').value), todas = st.cotLinhas;
+  const passa = { comprar: x => x.l && cmpQtd(x.l) > 0 && x.ofertas.length, falta: x => !x.ofertas.length, todos: x => x.ofertas.length, sim: x => x.sinal === 'sim' };
+  document.querySelectorAll('#cotFiltros button').forEach(e => { e.setAttribute('aria-pressed', e.dataset.f === f); e.querySelector('b').textContent = todas.filter(passa[e.dataset.f]).length; });
+  const vis = todas.filter(passa[f]).filter(x => !b || b.split(' ').every(p => normalizaNome(`${cotNome(x)} ${x.l?.nome || ''} ${x.l?.codigo || ''}`).includes(p)))
+    .sort((a, c) => (c.margem ?? -999) - (a.margem ?? -999) || cotNome(a).localeCompare(cotNome(c)));
+  const oferta = (o, forte) => `<div class="cot-of ${forte ? 'melhor' : ''}"><span>${esc(cotQuem(o.c))}${o.origem ? ` <span class="pill faixa" title="Origem do aparelho">${o.origem}</span>` : ''}</span><b>${o.semFaixa ? '—' : brl(o.custo)}</b><small>${o.c.moeda === 'USD' ? `${usd(o.preco)} × ${cotDolarTxt(o.c)}${o.semFaixa ? ' · freteiro sem faixa de markup' : o.c.freteiro_id ? ` + ${pctFmt(o.mk)}` : ''}` : 'em R$'}${cotDias(o.c) > 3 ? ` · há ${cotDias(o.c)} dias` : ''}</small></div>`;
+  const SINAL = { sim: ['ok', 'compensa'], nao: ['canc', 'não compensa'], sempreco: ['semcom', 'sem preço de venda'], faixa: ['pend', 'sem markup'], falta: ['pend', 'falta cotar'] };
+  $('cotTabela').innerHTML = vis.slice(0, 300).map(x => { const [c, t] = SINAL[x.sinal];
+    const melhores = new Set([...new Set(x.ofertas.map(o => o.origem))].map(og => x.ofertas.find(o => o.origem === og)));   // mais barato de cada origem (BR / US)
+    return `<tr><td class="desc">${esc(cotNome(x))}${x.l ? `<small>estoque ${num(x.l.estoque)}${x.l.caminho ? ` + ${x.l.caminho} a caminho` : ''} · vendeu ${num(x.l.atual)} em ${st.cmp.an.dados.janela} dias</small>` : `<small>sem cadastro no ${ERP().nome}</small>`}</td>
+      <td class="v">${x.l ? cmpQtd(x.l) || '—' : '—'}</td><td>${x.ofertas.map(o => oferta(o, melhores.has(o) && !o.semFaixa)).join('') || '<span style="color:var(--muted)">ninguém cotou</span>'}</td>
+      <td class="v">${x.meu ? brl(x.meu) : '—'}</td><td class="v">${x.conc ? `${brl(x.conc.p)}<small>${esc(x.conc.nome)}${x.outraCor ? ' · outra cor' : ''}${x.conc.dias > 3 ? ` · há ${x.conc.dias} dias` : ''}</small>` : '—'}</td>
+      <td class="v ${x.margem < 0 ? 'neg' : ''}">${x.margem == null ? '—' : `${x.margem.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%<small>${brl(x.ref - x.ofertas[0].custo)} por peça</small>`}<span class="pill ${c}">${t}</span>${x.sinal === 'nao' && x.conc && x.meu && x.conc.p < x.meu ? '<small class="motivo">concorrente vende mais barato que você</small>' : ''}</td></tr>`; }).join('')
+    || `<tr><td colspan="6" style="color:var(--muted)">${st.cmp.cotacoes?.length ? 'Nada aqui com esse filtro.' : 'Adicione uma cotação para comparar.'}</td></tr>`;
+  if (vis.length > 300) $('cotTabela').insertAdjacentHTML('beforeend', `<tr><td colspan="6" style="color:var(--muted)">Mostrando 300 de ${vis.length}. Use a busca.</td></tr>`);
+}
+
+$('cotTipo').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (!b) return; st.cot.tipo = b.dataset.t; renderCotacoes(); });
+$('cotMoeda').addEventListener('change', () => renderCotacoes());
+$('cotArqBtn').addEventListener('click', () => $('cotArq').click());
+$('cotArq').addEventListener('change', e => { const a = [...e.target.files]; e.target.value = ''; if (a.length) cotLer(a); });
+$('cotLer').addEventListener('click', () => { const t = $('cotTexto').value; if (t.trim()) cotLer(null, t); else $('cotErro').textContent = 'Cole o texto da lista primeiro.'; });
+// Ctrl+V de um print direto na tela
+document.addEventListener('paste', e => {
+  if (st.view !== 'compras' || st.cmpAba !== 'cotar' || $('cotArqBtn').disabled) return;
+  const a = [...(e.clipboardData?.files || [])]; if (a.length) { e.preventDefault(); cotLer(a); }
+});
+$('cotTodos').addEventListener('change', e => { st.cot.itens.forEach(x => { x.ok = e.target.checked; }); cotRevisao(); });
+$('cotLinhas').addEventListener('input', e => {
+  const tr = e.target.closest('tr'), f = e.target.dataset.f, x = tr && st.cot.itens[+tr.dataset.k]; if (!x || !f) return;
+  if (f === 'ok') x.ok = e.target.checked; else if (f === 'qtd') x.qtd = parseInt(e.target.value, 10); else if (f === 'preco') x.preco = parseValor(e.target.value); else x.descricao = e.target.value;
+  if (f !== 'ok') x.revisar = false;   // mexeu na linha = conferiu
+  tr.className = `${x.ok ? '' : 'desligado'} ${x.revisar || !(x.preco > 0) ? 'revisar' : ''}`; cotTotal();
+});
+$('cotLinhas').addEventListener('change', e => { if (e.target.dataset.f === 'descricao') cotRevisao(); });
+$('cotDescartar').addEventListener('click', () => { st.cot = cotNova(); cotStatus(''); $('cotErro').textContent = ''; cotRevisao(); });
+$('cotSalvar').addEventListener('click', async () => {
+  const erro = m => { $('cotErro').textContent = m; }, sel = st.cot.itens.filter(x => x.ok), forn = st.cot.tipo === 'fornecedor', emUsd = forn && $('cotMoeda').value === 'USD'; erro('');
+  if (!sel.length) return erro('Marque ao menos um item.');
+  const ruim = sel.find(x => !x.descricao.trim() || !(x.preco > 0)); if (ruim) return erro(`Confira o nome e o preço de "${ruim.descricao || 'item sem nome'}", ou desmarque a linha.`);
+  const cambio = emUsd ? parseValor($('cotDolar').value) : 1, conc = $('cotConc').value.trim();
+  if (forn && !$('cotForn').value) return erro('Escolha o fornecedor.');
+  if (!forn && !conc) return erro('Digite o nome do concorrente.');
+  if (emUsd && !(cambio >= 1 && cambio <= 20)) return erro('Digite o dólar desta cotação (ex.: 5,40).');
+  const duv = sel.filter(x => x.revisar).length;
+  if (duv && !confirm(`${duv} linha(s) em amarelo ainda não foram conferidas. Salvar mesmo assim?`)) return;
+  $('cotSalvar').disabled = true;
+  try {
+    await q(sb.from('compras_cotacoes').insert({ grupo: grupoCompras(), tipo: st.cot.tipo, fornecedor_id: forn ? +$('cotForn').value : null, concorrente: forn ? null : conc,
+      freteiro_id: emUsd && $('cotFret').value ? +$('cotFret').value : null, moeda: emUsd ? 'USD' : 'BRL', cambio, categoria: $('cotCat').value || 'celular',
+      itens: sel.map(x => ({ d: x.descricao.trim(), c: x.codigo || '', q: x.qtd > 0 ? x.qtd : null, p: x.preco })) }));
+    st.cot = cotNova(); cotStatus(''); await mostrar(); toast(forn ? 'Cotação salva.' : 'Lista do concorrente salva.');
+  } catch (err) { erro(msgErro(err)); }
+  $('cotSalvar').disabled = false;
+});
+$('cotAtivas').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const id = +(b.dataset.arq || b.dataset.dolar), c = st.cmp.cotacoes.find(x => x.id === id); if (!c) return;
+  let muda;
+  if (b.dataset.arq) { if (!confirm(`Tirar "${cotQuem(c)}" da comparação?`)) return; muda = { arquivada_em: new Date().toISOString() }; }
+  else {
+    const t = prompt(`Dólar da cotação de ${cotQuem(c)}:`, paraCampo(num(c.cambio))); if (t === null) return;
+    const v = parseValor(t); if (!(v >= 1 && v <= 20)) return toast('Dólar inválido. Use, por exemplo, 5,40.'); muda = { cambio: v };
+  }
+  try { await q(sb.from('compras_cotacoes').update(muda).eq('id', id)); await mostrar(); } catch (err) { toast(msgErro(err)); }
+});
+$('cotFiltros').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if (!b) return; st.cotFiltro = b.dataset.f; renderCotTabela(); });
+$('cotBusca').addEventListener('input', renderCotTabela);
+$('cotMargem').addEventListener('change', async () => {
+  const v = parseValor($('cotMargem').value); if (!(v >= 0 && v <= 100)) return toast('Margem mínima: de 0 a 100%.');
+  try { await q(sb.from('compras_regras').update({ margem_min: v }).eq('id', grupoCompras())); await mostrar(); toast('Margem mínima salva.'); } catch (err) { toast(msgErro(err)); }
+});
+$('cotSoltosLinhas').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ligar]'); if (!b) return; const li = b.closest('li'), s = st.cotSoltos[+li.dataset.k], v = li.querySelector('input').value.trim();
+  const l = st.cmpLinhas.find(x => v.endsWith(`[${x.chave}]`)); if (!l) return toast('Escolha um produto da lista que aparece ao digitar.');
+  try {
+    await q(sb.from('compras_apelidos').upsert({ grupo: grupoCompras(), texto: normalizaNome(s.i.d), chave: l.chave }, { onConflict: 'grupo,texto' }));
+    await mostrar(); toast('Guardado: na próxima cotação esse nome já entra certo.');
+  } catch (err) { toast(msgErro(err)); }
+});
 
 $('cmpFiltros').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if (!b) return; st.cmpFiltro = b.dataset.f; renderCompras(); });
 $('cmpBusca').addEventListener('input', () => { if (st.cmp) renderCompras(); });
@@ -2865,15 +3238,13 @@ function mostrarLidos(lidos, origem, { exato = false } = {}) {
     ? `${novos.length} linha(s) lida(s) ${origem}.${rep} ${duvida ? `${duvida} em amarelo: o leitor ficou em dúvida (o motivo está embaixo do nome); confira essas com a nota.` : 'Nenhuma dúvida do leitor.'} Para garantir, digite o total da nota e veja se a soma bate.`
     : removidos ? `Nada novo ${origem}: ${removidos} linha(s) já estavam na lista.` : `Não encontrei itens ${origem}. Tente uma imagem mais nítida (print da tela é melhor que foto) ou cole a lista no formato produto; quantidade; preço.`);
 }
-async function lerFotos(arquivos) {
-  $('impErro').textContent = '';
-  $('impFotoBtn').disabled = true;
-  try {
-    statusImp('Preparando o leitor de imagem (a primeira vez demora um pouco)...');
+// lê as imagens (arquivo ou canvas) e devolve { itens, total }; usado no pedido e nas cotações
+async function ocrFotos(arquivos, status, limpar = t => t) {
+    status('Preparando o leitor de imagem (a primeira vez demora um pouco)...');
     await carregarTesseract();
     let etapa = '';
     const worker = await Tesseract.createWorker('eng', 1, {
-      logger: m => { if (m.status === 'recognizing text') statusImp(`${etapa}... ${Math.round(m.progress * 100)}%`); },
+      logger: m => { if (m.status === 'recognizing text') status(`${etapa}... ${Math.round(m.progress * 100)}%`); },
     });
     // 6 = um bloco de texto uniforme (tabela): leu bem melhor que o automático nos testes
     await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '6' });
@@ -2884,10 +3255,10 @@ async function lerFotos(arquivos) {
       const bmp = await createImageBitmap(arq), leituras = [];
       for (const [j, l] of LEITURAS_OCR.entries()) {
         etapa = `Imagem ${k + 1} de ${arquivos.length} · leitura ${j + 1} de ${LEITURAS_OCR.length}`;
-        statusImp(etapa + '...');
+        status(etapa + '...');
         const { data } = await worker.recognize(await prepararImagem(bmp, l.modo, l.largura));
-        leituras.push(lerLinhasNota(data.text));
-        totalNota = lerTotalNota(data.text) || totalNota;
+        leituras.push(lerLinhasNota(limpar(data.text)));
+        totalNota = lerTotalNota(limpar(data.text)) || totalNota;
       }
       const saida = combinarLeituras(leituras, dic);
       // linha selecionada na tela do fornecedor: acha a faixa colorida e lê à parte, célula por célula
@@ -2899,7 +3270,7 @@ async function lerFotos(arquivos) {
         const lidas = [];
         for (const [fi, fx] of faixas.slice(0, 6).entries()) {
           etapa = `Imagem ${k + 1} · linha destacada ${fi + 1} de ${Math.min(6, faixas.length)}`;
-          statusImp(etapa + '...');
+          status(etapa + '...');
           const tentativas = [];
           for (const fator of [1, 0.7, 1.4]) {
             const im = lerFaixaPixels(px.data, px.width, px.height, fx, fator), partes = [];
@@ -2916,6 +3287,13 @@ async function lerFotos(arquivos) {
       novos.push(...saida);
     }
     await worker.terminate();
+    return { itens: novos, total: totalNota };
+}
+async function lerFotos(arquivos) {
+  $('impErro').textContent = '';
+  $('impFotoBtn').disabled = true;
+  try {
+    const { itens: novos, total: totalNota } = await ocrFotos(arquivos, statusImp);
     // total do rodapé da nota (última imagem que tiver): preenche para conferir a soma
     if (totalNota && !$('impTotal').value.trim()) { $('impTotal').value = paraCampo(totalNota.total.toFixed(2)); $('impTotal').dataset.lido = '1'; }
     mostrarLidos(novos, 'da imagem');

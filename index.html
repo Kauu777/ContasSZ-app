@@ -602,7 +602,7 @@
 
     <section id="v-compras" hidden>
       <div class="painel">
-        <div class="painel-cab"><div class="seg" id="cmpAbas"><button type="button" data-a="lista" aria-pressed="true">O que comprar</button><button type="button" data-a="painel" aria-pressed="false">Painel</button></div><button type="button" class="btn" id="cmpAtualizar">Atualizar</button></div>
+        <div class="painel-cab"><div class="seg" id="cmpAbas"><button type="button" data-a="lista" aria-pressed="true">O que comprar</button><button type="button" data-a="cotar" aria-pressed="false">Cotações</button><button type="button" data-a="painel" aria-pressed="false">Painel</button></div><button type="button" class="btn" id="cmpAtualizar">Atualizar</button></div>
         <div class="cmp-topo"><p class="ajuda" id="cmpQuando" style="margin:0"></p><span class="erro" id="cmpErro" role="alert"></span></div>
         <div id="cmpPainel" hidden>
           <p class="ajuda" id="cmpPainelVazio" style="padding:14px;margin:0">Os gráficos aparecem depois da primeira leitura. Clique em "Atualizar".</p>
@@ -615,6 +615,36 @@
             <div class="cmp-cartao cmp-l6"><div class="cab"><h3>Vendendo menos</h3></div><ul class="cmp-lista" id="cmpDesce"></ul></div>
           </div>
           <div class="cmp-dica" id="cmpDica" role="status" hidden></div>
+        </div>
+        <div id="cmpCot" hidden>
+          <form class="lanc" id="cotForm" novalidate onsubmit="return false" style="border-bottom:1px solid var(--line)">
+            <div class="seg" id="cotTipo"><button type="button" data-t="fornecedor" aria-pressed="true">Cotação de fornecedor</button><button type="button" data-t="concorrente" aria-pressed="false">Lista de concorrente</button></div>
+            <div class="linha" style="align-items:flex-end">
+              <div class="campo" data-so="forn" style="flex:1 1 190px"><label for="cotForn">Fornecedor</label><select id="cotForn"></select></div>
+              <div class="campo" data-so="forn" style="flex:0 1 130px"><label for="cotMoeda">Preços em</label><select id="cotMoeda"><option value="USD">US$</option><option value="BRL">R$</option></select></div>
+              <div class="campo" data-so="usd" style="flex:0 1 120px"><label for="cotDolar">Dólar (R$)</label><input id="cotDolar" class="num" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
+              <div class="campo" data-so="usd" style="flex:1 1 170px"><label for="cotFret">Freteiro</label><select id="cotFret"></select></div>
+              <div class="campo" data-so="zen" style="flex:0 1 150px"><label for="cotCat">Categoria</label><select id="cotCat"></select></div>
+              <div class="campo" data-so="conc" style="flex:1 1 240px" hidden><label for="cotConc">Nome do concorrente</label><input id="cotConc" list="cotConcLista" autocomplete="off"><datalist id="cotConcLista"></datalist></div>
+            </div>
+            <div class="campo"><label for="cotTexto">Cole aqui o texto do WhatsApp</label><textarea id="cotTexto" rows="4"></textarea></div>
+            <div class="acoes-form"><button type="button" class="btn prim" id="cotLer">Ler texto</button><button type="button" class="btn" id="cotArqBtn">Foto, PDF ou planilha</button><input type="file" id="cotArq" accept="image/*,.pdf,.xlsx,.xls,.ods,.csv,.txt" multiple hidden><span class="ajuda">Também dá para colar um print com Ctrl+V.</span></div>
+            <p class="ajuda" id="cotStatus" role="status" hidden style="margin:0"></p>
+            <div id="cotRevisao" hidden>
+              <div class="tabela-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th><input type="checkbox" id="cotTodos" checked aria-label="Marcar todos"></th><th>Produto na cotação</th><th>Reconhecido como</th><th class="v" id="cotThQtd">Qtd</th><th class="v">Preço</th></tr></thead><tbody id="cotLinhas"></tbody></table></div>
+              <p class="ajuda" id="cotTotalMsg"></p>
+              <div class="acoes-form"><button type="button" class="btn prim" id="cotSalvar">Salvar</button><button type="button" class="btn" id="cotDescartar">Descartar</button></div>
+            </div>
+            <span class="erro" id="cotErro" role="alert"></span>
+          </form>
+          <div class="cot-bloco"><h3>Na comparação</h3><ul class="cot-ativas" id="cotAtivas"></ul></div>
+          <div class="cot-bloco" id="cotSoltos" hidden><h3>Não reconheci estes nomes</h3><p class="ajuda">Diga uma vez qual produto é. Nas próximas cotações o nome já entra certo.</p><ul class="cot-ativas" id="cotSoltosLinhas"></ul><datalist id="cotProdutos"></datalist></div>
+          <div class="cot-bloco linha" style="align-items:flex-end">
+            <div class="filtros" id="cotFiltros" style="flex:1 1 320px"><button type="button" data-f="comprar" aria-pressed="true">Para comprar <b></b></button><button type="button" data-f="sim" aria-pressed="false">Compensa <b></b></button><button type="button" data-f="todos" aria-pressed="false">Tudo que cotaram <b></b></button><button type="button" data-f="falta" aria-pressed="false">Falta cotar <b></b></button></div>
+            <div class="campo" style="flex:0 1 150px"><label for="cotMargem">Margem mínima (%)</label><input id="cotMargem" class="num" inputmode="decimal" autocomplete="off"></div>
+            <div class="campo" style="flex:1 1 180px"><label for="cotBusca">Buscar</label><input id="cotBusca" type="search" autocomplete="off" placeholder="Nome ou código"></div>
+          </div>
+          <div class="tabela-wrap"><table><thead><tr><th>Produto</th><th class="v">Comprar</th><th>Custo final por fornecedor</th><th class="v">Meu preço</th><th class="v">Concorrente</th><th class="v">Margem</th></tr></thead><tbody id="cotTabela"></tbody></table></div>
         </div>
         <div id="cmpLista">
         <form class="lanc" id="cmpRegras" novalidate style="border-bottom:1px solid var(--line)">
@@ -631,7 +661,7 @@
             <button type="button" data-f="todos" aria-pressed="false">Todos</button>
           </div>
           <div class="acoes-form"><button type="button" class="btn prim" id="cmpCopiar" disabled>Copiar lista para cotar</button><b id="cmpTotal"></b></div>
-          <div class="alerta" id="cmpSoltos" hidden></div>
+          <div class="ajuda" id="cmpSoltos" hidden></div>
         </form>
         <div class="tabela-wrap"><table><thead id="cmpCab"></thead><tbody id="cmpLinhas"></tbody></table></div>
         </div>

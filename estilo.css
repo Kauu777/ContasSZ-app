@@ -466,6 +466,12 @@ button.cmp-tile:hover{border-color:var(--accent)}
 .cmp-leg2 li,.cmp-lista li{display:flex;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)} .cmp-leg2 li:last-child,.cmp-lista li:last-child{border:0}
 .cmp-leg2 span,.cmp-lista span{flex:1;min-width:0} .cmp-lista b{margin-left:10px;white-space:nowrap;font-variant-numeric:tabular-nums} .cmp-lista .vazio{color:var(--muted)}
 .cmp-lista .sobe,.cmp-tile .sobe{color:var(--good)} .cmp-lista .desce,.cmp-tile .desce{color:var(--bad)}
+.cot-bloco{padding:14px;border-bottom:1px solid var(--line)} .cot-bloco h3{margin:0 0 8px;font-size:14px;font-weight:600}
+.cot-ativas{list-style:none;margin:0;padding:0;font-size:13px} .cot-ativas li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)} .cot-ativas li:last-child{border:0}
+.cot-ativas li>div,.cot-ativas li>span:first-child{flex:1 1 200px;min-width:0} .cot-ativas small{display:block;color:var(--muted);font-size:12px} .cot-ativas .imp-in{flex:1 1 240px;min-width:0} .cot-ativas .vazio{color:var(--muted)}
+#cotTabela td{vertical-align:top} #cotTexto{width:100%;border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:10px;padding:10px 12px;font:inherit;resize:vertical} #cmpSoltos{margin:10px 14px;line-height:1.6} #cotTabela td.desc{min-width:160px} #cotTabela td.v small{white-space:normal;font-family:inherit} #cotTabela td.v .pill{display:inline-block;margin-top:4px;font-family:inherit} #cotTabela td.v small{display:block;color:var(--muted);font-size:11px} #cotFiltros b{font-weight:600;opacity:.75;margin-left:3px}
+.cot-of{display:grid;grid-template-columns:minmax(90px,1fr) auto;gap:0 10px;min-width:190px;padding:3px 0;color:var(--muted)} .cot-of b{font-variant-numeric:tabular-nums;font-weight:500} .cot-of small{grid-column:1/-1;font-size:11px}
+.cot-of.melhor{color:var(--fg)} .cot-of.melhor b{font-weight:700}
 .cmp-dica{position:fixed;z-index:60;pointer-events:none;background:var(--surface);border:1px solid var(--line-forte);border-radius:8px;box-shadow:var(--sombra-alta);padding:8px 10px;font-size:12px;display:flex;flex-direction:column;max-width:240px} .cmp-dica b{font-size:14px} .cmp-dica span{color:var(--muted)}
 @media (max-width:980px){.cmp-l8,.cmp-l4,.cmp-l6{grid-column:1/-1}}
 @media (max-width:760px){#cmpTiles{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp-tile strong{font-size:20px}}
