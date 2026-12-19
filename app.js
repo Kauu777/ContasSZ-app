@@ -2012,6 +2012,24 @@ function cmpVisiveis() {
   return st.cmpLinhas.filter(l => (f === 'comprar' ? cmpQtd(l) > 0 || st.cmpQtd?.[l.chave] !== undefined : f === 'zerados' ? !(l.estoque > 0) && (l.atual > 0 || l.anterior > 0) : f === 'parados' ? l.parado : true)
     && (!b || b.split(' ').every(p => normalizaNome(`${l.nome} ${l.variacao || ''} ${l.codigo}`).includes(p))));
 }
+// colunas da lista: clique no título ordena (1º clique = maior primeiro; no nome, A a Z), outro clique inverte.
+// grupo (modelo de celular) soma as cores; preço e duração usam o maior ou o menor delas. Custo e atacado só na Zen: o Bling não tem.
+function cmpColunas() {
+  const J = st.cmp?.an?.dados?.janela || '', cols = [['nome', 'Produto'], ['atual', `Vendeu ${J}d`, l => num(l.atual)], ['anterior', 'Antes', l => num(l.anterior)], ['estoque', 'Estoque', l => num(l.estoque)],
+    ['caminho', 'A caminho', l => l.caminho], ['dura', 'Dura', l => l.dura, true], ['custo', 'Custo', l => num(l.custo) || null, true], ['preco', ehStorys() ? 'Preço' : 'Varejo', l => num(l.preco) || null, true],
+    ['atacado', 'Atacado', l => num(l.atacado) || null, true], ['comprar', 'Comprar', cmpQtd]];
+  return cols.filter(c => !ehStorys() || !['custo', 'atacado'].includes(c[0]));
+}
+function cmpOrdenar(lista) {
+  const o = st.cmpOrd, col = o && cmpColunas().find(c => c[0] === o.c); if (!col) return lista;
+  const s = o.desc ? -1 : 1, f = col[2], nome = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
+  const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1 : (a - b) * s;   // sem valor fica sempre no fim
+  const doGrupo = ls => { const v = ls.map(f).filter(x => x != null); return !v.length ? null : col[3] ? Math[o.desc ? 'max' : 'min'](...v) : v.reduce((t, x) => t + x, 0); };
+  const rot = g => g.ls[0].ap ? g.k : g.ls[0].nome;
+  if (!f) { lista.forEach(g => g.ls.sort((a, b) => nome(a.ap?.cor || a.nome, b.ap?.cor || b.nome) * s)); return lista.sort((a, b) => nome(rot(a), rot(b)) * s); }
+  for (const g of lista) { g.ls.sort((a, b) => cmp(f(a), f(b))); g.o = doGrupo(g.ls); }
+  return lista.sort((a, b) => cmp(a.o, b.o) || nome(rot(a), rot(b)));
+}
 function renderCompras() {
   const aba = st.cmpAba || 'lista';
   document.querySelectorAll('#cmpAbas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === aba));
@@ -2023,13 +2041,16 @@ function renderCompras() {
   $('cmpQuando').textContent = !regra ? 'Rode a migração 030 no Supabase.' : !an ? `Ainda não li as vendas do ${ERP().nome}. Clique em "Atualizar".`
     : `${ERP().nome} lido em ${new Date(an.gerado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · vendas dos últimos ${d.janela} dias comparadas com os ${d.janela} anteriores`;
   document.querySelectorAll('#cmpFiltros button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === (st.cmpFiltro || 'comprar')));
-  const J = d?.janela || '';
-  $('cmpCab').innerHTML = `<tr><th>Produto</th><th class="v">Vendeu ${J}d</th><th class="v">Antes</th><th class="v">Estoque</th><th class="v">A caminho</th><th class="v">Dura</th><th class="v">Comprar</th></tr>`;
+  const cols = cmpColunas(), ord = st.cmpOrd;
+  $('cmpCab').innerHTML = `<tr>${cols.map(([c, t]) => { const on = ord?.c === c;
+    return `<th class="${c === 'nome' ? '' : 'v'}"${on ? ` aria-sort="${ord.desc ? 'descending' : 'ascending'}"` : ''}><button type="button" class="ord" data-ord="${c}" title="Ordenar por ${t}">${t}<i aria-hidden="true">${on ? (ord.desc ? '▼' : '▲') : ''}</i></button></th>`; }).join('')}</tr>`;
+  const preco = v => num(v) > 0 ? brl(num(v)) : '—';
   const linhas = cmpVisiveis(), grupos = new Map();
   for (const l of linhas) { const k = cmpGrupo(l) || l.chave; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(l); }
   const urg = l => l.dura == null ? 9999 : l.dura;
   const lista = [...grupos].map(([k, ls]) => ({ k, ls: ls.sort((a, b) => num(b.atual) - num(a.atual)), v: ls.reduce((t, l) => t + num(l.atual), 0), u: Math.min(...ls.map(urg)) }))
     .sort((a, b) => (st.cmpFiltro === 'parados' ? 0 : a.u - b.u) || b.v - a.v || a.k.localeCompare(b.k));
+  cmpOrdenar(lista);
   const max = 400; let n = 0;
   const pills = l => [l.novo && '<span class="pill ok">novo</span>', !(l.estoque > 0) && '<span class="pill canc" title="Zerado vende menos do que poderia">zerado</span>', l.cai && '<span class="pill pend">caindo</span>',
     l.sobe && '<span class="pill ok">subindo</span>', l.sucessor && `<span class="pill pend" title="Modelo mais novo da mesma linha já está vendendo">já saiu o ${l.sucessor}</span>`].filter(Boolean).join(' ');
@@ -2037,14 +2058,15 @@ function renderCompras() {
   const soma = (ls, f) => ls.reduce((t, l) => t + num(f(l)), 0);
   $('cmpLinhas').innerHTML = lista.map(({ k, ls }) => {
     if (n >= max) return ''; n += ls.length;
-    const cab = ls[0].ap ? `<tr class="cmp-grupo"><td><b>${esc(k.replace(/\b[a-z]/g, c => c.toUpperCase()))}</b></td><td class="v">${soma(ls, l => l.atual)}</td><td class="v">${soma(ls, l => l.anterior)}</td><td class="v">${soma(ls, l => l.estoque)}</td><td class="v">${soma(ls, l => l.caminho) || ''}</td><td></td><td class="v" data-g="${esc(k)}">${soma(ls, cmpQtd) || ''}</td></tr>` : '';
+    const cab = ls[0].ap ? `<tr class="cmp-grupo"><td><b>${esc(k.replace(/\b[a-z]/g, c => c.toUpperCase()))}</b></td><td class="v">${soma(ls, l => l.atual)}</td><td class="v">${soma(ls, l => l.anterior)}</td><td class="v">${soma(ls, l => l.estoque)}</td><td class="v">${soma(ls, l => l.caminho) || ''}</td><td colspan="${cols.length - 6}"></td><td class="v" data-g="${esc(k)}">${soma(ls, cmpQtd) || ''}</td></tr>` : '';
     return cab + ls.map(l => `<tr>
       <td class="desc">${l.ap ? `<span style="padding-left:14px">${esc(l.ap.cor || l.nome)}</span>` : esc(l.nome)} ${pills(l)}<small>${esc([l.variacao, l.codigo].filter(Boolean).join(' · '))}${zen && l.lojas ? ` · Banca: vendeu ${num(l.lojas[1]?.v)}, tem ${num(l.lojas[1]?.e)} · Loja: vendeu ${num(l.lojas[3]?.v)}, tem ${num(l.lojas[3]?.e)}` : ''}</small></td>
       <td class="v">${num(l.atual)}</td><td class="v">${num(l.anterior)}</td><td class="v ${l.estoque > 0 ? '' : 'neg'}">${num(l.estoque)}</td>
       <td class="v" title="${esc(l.pedidos.join('\n'))}">${l.caminho || ''}</td><td class="v ${l.dura != null && l.dura <= num(regra.prazo) ? 'neg' : ''}">${duraTxt(l)}</td>
+      ${zen ? `<td class="v">${preco(l.custo)}</td>` : ''}<td class="v">${preco(l.preco)}</td>${zen ? `<td class="v">${preco(l.atacado)}</td>` : ''}
       <td class="v"><input class="num cmp-qtd" data-ch="${esc(l.chave)}" inputmode="numeric" autocomplete="off" aria-label="Comprar: ${esc(l.nome)}" value="${cmpQtd(l) || ''}" placeholder="0"></td></tr>`).join('');
-  }).join('') || `<tr><td colspan="7" style="color:var(--muted)">${an ? 'Nada aqui com esse filtro.' : 'Sem leitura ainda.'}</td></tr>`;
-  if (linhas.length > max) $('cmpLinhas').insertAdjacentHTML('beforeend', `<tr><td colspan="7" style="color:var(--muted)">Mostrando os primeiros ${max} de ${linhas.length}. Use a busca.</td></tr>`);
+  }).join('') || `<tr><td colspan="${cols.length}" style="color:var(--muted)">${an ? 'Nada aqui com esse filtro.' : 'Sem leitura ainda.'}</td></tr>`;
+  if (linhas.length > max) $('cmpLinhas').insertAdjacentHTML('beforeend', `<tr><td colspan="${cols.length}" style="color:var(--muted)">Mostrando os primeiros ${max} de ${linhas.length}. Use a busca.</td></tr>`);
   $('cmpSoltos').hidden = !st.cmpSoltos?.length;
   if (st.cmpSoltos?.length) $('cmpSoltos').innerHTML = `<b>${st.cmpSoltos.length} item(ns) já comprados e a caminho que não aparecem na lista</b>, porque estão sem estoque e sem venda recente no ${ERP().nome} (ou com outro nome). Não precisa fazer nada, só não compre de novo:<br>${st.cmpSoltos.map(i => `${esc(i.descricao)} (${i.qtd_falta}) · ${esc(i.nota)}${i.duvida ? ' · mais de um parecido' : ''}`).join('<br>')}`;
   renderCmpTotal();
@@ -2461,6 +2483,11 @@ $('cotSoltosLinhas').addEventListener('click', async e => {
 $('cmpFiltros').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if (!b) return; st.cmpFiltro = b.dataset.f; renderCompras(); });
 $('cmpBusca').addEventListener('input', () => { if (st.cmp) renderCompras(); });
 // só guarda a quantidade; a tabela não é redesenhada enquanto a pessoa digita
+$('cmpCab').addEventListener('click', e => {
+  const c = e.target.closest('[data-ord]')?.dataset.ord; if (!c) return;
+  st.cmpOrd = { c, desc: st.cmpOrd?.c === c ? !st.cmpOrd.desc : c !== 'nome' };
+  renderCompras(); document.querySelector(`#cmpCab [data-ord="${c}"]`)?.focus({ preventScroll: true });
+});
 $('cmpLinhas').addEventListener('input', e => {
   const ch = e.target.dataset?.ch; if (!ch) return;
   const t = e.target.value.trim(); (st.cmpQtd ??= {})[ch] = /^\d+$/.test(t) ? +t : 0; renderCmpTotal();
