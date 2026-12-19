@@ -1959,6 +1959,8 @@ async function carregarCompras() {
   calcularCompras();
 }
 // quanto comprar = venda por dia × (prazo + dias de estoque) − estoque − o que já vem
+// parado só conta com código de barras numérico: código com letra (CFOP5102…) é fica de fora (regra do usuário)
+const codNumerico = l => /^\d+$/.test(String(l.codigo || '').trim());
 function calcularCompras() {
   const { regra, an, itens, notas } = st.cmp, d = an?.dados;
   st.cmpLinhas = []; st.cmpSoltos = [];
@@ -1994,7 +1996,7 @@ function calcularCompras() {
     l.sugestao = Math.max(0, Math.ceil(l.taxa * alvo - est - l.caminho - 1e-9));
     l.cai = est > 0 && num(l.anterior) >= 4 && num(l.atual) <= num(l.anterior) * 0.6;
     l.sobe = num(l.anterior) >= 2 && num(l.atual) >= num(l.anterior) * 1.5 && num(l.atual) >= 4;
-    l.parado = est > 0 && !num(l.atual) && !num(l.anterior);
+    l.parado = est > 0 && !num(l.atual) && !num(l.anterior) && codNumerico(l);
   }
   // modelo mais novo da mesma linha já vendendo (Note 15 Pro → Note 17 Pro)
   if (ehStorys()) {
@@ -2087,7 +2089,7 @@ const cmpValor = l => cmpEst(l) * num(ehStorys() ? l.preco : l.custo);
 function cmpSaude(l) {
   const { prazo, cobertura } = st.cmp.regra, est = cmpEst(l);
   if (!est) return l.taxa > 0 ? 'zerado' : null;
-  if (!l.taxa) return 'parado';
+  if (!l.taxa) return codNumerico(l) ? 'parado' : null;
   return l.dura <= num(prazo) ? 'acaba' : l.dura <= (num(prazo) + num(cobertura)) * 2 ? 'bom' : 'sobra';
 }
 const CMP_SAUDE = [['zerado', 'Zerado, mas vende'], ['acaba', 'Acaba antes de chegar outro'], ['bom', 'Na medida'], ['sobra', 'Sobrando'], ['parado', 'Parado, sem venda']];
