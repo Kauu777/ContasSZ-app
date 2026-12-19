@@ -45,6 +45,7 @@
     <button class="pasta" data-view="unitv">Vendas UniTv</button>
     <div class="grupo-label adm">Administração</div>
     <button class="pasta adm" data-view="contas">Contas e saldos</button>
+    <button class="pasta adm" data-view="compras">Compras</button>
     <button class="pasta adm" data-view="pedidos">Pedidos de compra</button>
     <button class="pasta adm" data-view="formas">Formas de pagamento</button>
     <button class="pasta adm" data-view="historico">Histórico</button>
@@ -596,6 +597,44 @@
       <div class="painel">
         <div class="painel-cab"><h2>Histórico de alterações</h2><span style="font-size:12px;color:var(--muted)">últimas 200</span></div>
         <ul class="hist" id="hist"></ul>
+      </div>
+    </section>
+
+    <section id="v-compras" hidden>
+      <div class="painel">
+        <div class="painel-cab"><div class="seg" id="cmpAbas"><button type="button" data-a="lista" aria-pressed="true">O que comprar</button><button type="button" data-a="painel" aria-pressed="false">Painel</button></div><button type="button" class="btn" id="cmpAtualizar">Atualizar</button></div>
+        <div class="cmp-topo"><p class="ajuda" id="cmpQuando" style="margin:0"></p><span class="erro" id="cmpErro" role="alert"></span></div>
+        <div id="cmpPainel" hidden>
+          <p class="ajuda" id="cmpPainelVazio" style="padding:14px;margin:0">Os gráficos aparecem depois da primeira leitura. Clique em "Atualizar".</p>
+          <div id="cmpPainelCorpo">
+            <div id="cmpTiles"></div>
+            <div class="cmp-cartao cmp-l12"><div class="cab"><h3>Vendas por dia</h3><div class="cmp-leg" id="cmpDiasLeg"></div><div class="filtros" id="cmpUn"><button type="button" data-u="q" aria-pressed="true">Peças</button><button type="button" data-u="v" aria-pressed="false">R$</button></div></div><div id="cmpDias"></div></div>
+            <div class="cmp-cartao cmp-l8"><div class="cab"><h3>Vendas x estoque dos 10 mais vendidos</h3><div class="cmp-leg"><span><i class="s1"></i>Vendeu</span><span><i class="s2"></i>Estoque</span><span><i class="s3"></i>A caminho</span></div></div><div id="cmpTop"></div></div>
+            <div class="cmp-l4 cmp-pilhado"><div class="cmp-cartao"><div class="cab"><h3>Saúde do estoque</h3></div><div id="cmpSaude"></div></div><div class="cmp-cartao"><div class="cab"><h3>Acaba primeiro, sem reposição</h3></div><ul class="cmp-lista" id="cmpAcaba"></ul></div></div>
+            <div class="cmp-cartao cmp-l6"><div class="cab"><h3>Vendendo mais</h3></div><ul class="cmp-lista" id="cmpSobe"></ul></div>
+            <div class="cmp-cartao cmp-l6"><div class="cab"><h3>Vendendo menos</h3></div><ul class="cmp-lista" id="cmpDesce"></ul></div>
+          </div>
+          <div class="cmp-dica" id="cmpDica" role="status" hidden></div>
+        </div>
+        <div id="cmpLista">
+        <form class="lanc" id="cmpRegras" novalidate style="border-bottom:1px solid var(--line)">
+          <div class="linha" style="align-items:flex-end">
+            <div class="campo" style="flex:0 1 170px"><label for="cmpPrazo">Prazo de entrega (dias)</label><input id="cmpPrazo" class="num" inputmode="numeric" autocomplete="off"></div>
+            <div class="campo" style="flex:0 1 170px"><label for="cmpCobertura">Estoque para (dias)</label><input id="cmpCobertura" class="num" inputmode="numeric" autocomplete="off"></div>
+            <button type="submit" class="btn">Recalcular</button>
+            <div class="campo" style="flex:1 1 200px"><label for="cmpBusca">Buscar</label><input id="cmpBusca" type="search" autocomplete="off" placeholder="Nome ou código"></div>
+          </div>
+          <div class="filtros" id="cmpFiltros">
+            <button type="button" data-f="comprar" aria-pressed="true">Comprar</button>
+            <button type="button" data-f="zerados" aria-pressed="false">Zerados</button>
+            <button type="button" data-f="parados" aria-pressed="false">Parados</button>
+            <button type="button" data-f="todos" aria-pressed="false">Todos</button>
+          </div>
+          <div class="acoes-form"><button type="button" class="btn prim" id="cmpCopiar" disabled>Copiar lista para cotar</button><b id="cmpTotal"></b></div>
+          <div class="alerta" id="cmpSoltos" hidden></div>
+        </form>
+        <div class="tabela-wrap"><table><thead id="cmpCab"></thead><tbody id="cmpLinhas"></tbody></table></div>
+        </div>
       </div>
     </section>
 
