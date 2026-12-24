@@ -294,12 +294,15 @@
           <div class="painel">
             <div class="painel-cab"><h2>Relatório em PDF</h2></div>
             <form class="lanc" id="relForm" novalidate>
-              <div class="campo"><label for="relCp">Fornecedor ou freteiro</label><select id="relCp"></select></div>
+              <div class="campo"><label for="relCp">Fornecedor, freteiro ou cliente</label><select id="relCp"></select></div>
               <div class="linha">
                 <div class="campo"><label for="relIni">De</label><input class="campo-data" id="relIni"></div>
                 <div class="campo"><label for="relFim">Até</label><input class="campo-data" id="relFim"></div>
               </div>
-              <label class="ajuda rel-op"><input type="checkbox" id="relTexto"> Mostrar a observação dos ajustes</label>
+              <div class="campo"><label for="relModelo">Modelo</label><select id="relModelo"><option value="resumo">Resumo no topo</option><option value="dias">Compacto por dia</option></select></div>
+              <label class="ajuda rel-op" id="relMarkupOp" hidden><input type="checkbox" id="relMarkup" checked> Mostrar o markup (%) cobrado</label>
+              <label class="ajuda rel-op" id="relProdutosOp" hidden><input type="checkbox" id="relProdutos" checked> Mostrar os produtos de cada compra</label>
+              <label class="ajuda rel-op"><input type="checkbox" id="relTexto"> Mostrar as observações digitadas</label>
               <div class="acoes-form">
                 <button type="submit" class="btn prim" id="relGerar">Gerar PDF</button>
                 <span class="erro" id="relErro" role="alert"></span>

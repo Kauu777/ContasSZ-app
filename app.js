@@ -1226,23 +1226,32 @@ $('ccNovoForm').addEventListener('submit', async e => {
   } catch (err) { $('ccNovoErro').textContent = msgErro(err); }
 });
 
-// ---------- Relatório em PDF para fornecedor/freteiro ----------
+// ---------- Relatório em PDF para fornecedor, freteiro e cliente ----------
 // Mesmo modelo para todos (o "resumo no topo", escolhido pelo usuário), com as cores e a logo da loja aberta.
 // Saldo anterior + entradas + notas/pedidos + acertos = saldo final, separado em R$ e US$, com a mesma regra da view `saldos`.
 const REL_MARCAS = {
-  storys: { nome: "Story's", logo: 'img/logo-storys.png', faixa: [20, 48, 28], faixaSub: [190, 220, 195], cab: [31, 125, 58], cabTxt: [255, 255, 255], titulo: [31, 125, 58], claro: [240, 246, 239], pe: [221, 235, 219], final: [31, 125, 58], finalTxt: [255, 255, 255], txt: [20, 48, 28], apagado: [98, 113, 103], fundoLogo: [255, 255, 255] },
-  zen: { nome: 'Zen', logo: 'img/logo-zen.webp', faixa: [35, 47, 43], faixaSub: [212, 190, 140], cab: [35, 47, 43], cabTxt: [236, 217, 160], titulo: [134, 100, 28], claro: [250, 246, 235], pe: [240, 230, 204], final: [35, 47, 43], finalTxt: [236, 217, 160], txt: [35, 40, 36], apagado: [112, 106, 90], fundoLogo: null, borda: '#c9a14a' },
+  storys: { nome: "Story's", logo: 'img/logo-storys.png', faixa: [20, 48, 28], faixaSub: [190, 220, 195], cab: [31, 125, 58], cabTxt: [255, 255, 255], titulo: [31, 125, 58], claro: [240, 246, 239], pe: [221, 235, 219], final: [31, 125, 58], finalTxt: [255, 255, 255], deve: [176, 42, 42], linha: [214, 222, 213], txt: [20, 48, 28], apagado: [98, 113, 103], fundoLogo: [255, 255, 255] },
+  zen: { nome: 'Zen', logo: 'img/logo-zen.webp', faixa: [35, 47, 43], faixaSub: [212, 190, 140], cab: [35, 47, 43], cabTxt: [236, 217, 160], titulo: [134, 100, 28], claro: [250, 246, 235], pe: [240, 230, 204], final: [35, 47, 43], finalTxt: [236, 217, 160], deve: [35, 47, 43], linha: [226, 217, 194], txt: [35, 40, 36], apagado: [112, 106, 90], fundoLogo: null, borda: '#c9a14a' },
 };
-const relTemRelatorio = cp => cp && cp.tipo !== 'cliente';
 // nome todo em maiúscula ou minúscula vira "Nome de Pessoa"
 function relNome(s) {
   s = String(s || '').trim().replace(/\s+/g, ' ');
   if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
   return s.toLowerCase().replace(/(^|[\s(/-])(\p{L}+)/gu, (t, a, p, i) => i && /^(d[aeo]s?|e)$/.test(p) ? t : a + p[0].toUpperCase() + p.slice(1));
 }
+// markup que foi cobrado numa comissão: a porcentagem está no próprio lançamento ("Produto (16%)");
+// o valor das peças vem do item do pedido, para não dividir um valor já arredondado
+function relMarkup(l, nota) {
+  const m = String(l.descricao || '').match(/^(.*) \((\d+(?:[.,]\d+)?)%\)$/s); if (!m) return null;
+  const pct = Number(m[2].replace(',', '.')), valor = Number(l.valor), qtd = Number(l.quantidade) || 0; if (!pct) return null;
+  const cambio = nota.moeda === 'BRL' ? 1 : Number(nota.cambio), conta = i => qtd * Number(i.preco_unit_usd) * cambio * pct / 100;
+  const item = (nota.itens || []).filter(i => i.descricao === m[1]).sort((a, b) => Math.abs(conta(a) - valor) - Math.abs(conta(b) - valor))[0];
+  const bate = item && Math.abs(conta(item) - valor) < .02;
+  return { pct, qtd, base: Math.round((bate ? qtd * Number(item.preco_unit_usd) * cambio : valor * 100 / pct) * 100) };
+}
 // separa os lançamentos do período; o que veio antes vira "saldo anterior"
 function relMontar(cp, lancs, notas, ini, fim, comTexto) {
-  const r = { cp, ini, fim, freteiro: cp.tipo === 'freteiro', ent: [], notas: [], outros: [], t: {}, esperando: 0, depois: false };
+  const r = { cp, ini, fim, freteiro: cp.tipo === 'freteiro', cliente: cp.tipo === 'cliente', compras: [], semItens: 0, ent: [], notas: [], outros: [], t: {}, esperando: 0, depois: false };
   const zero = () => ({ BRL: 0, USD: 0 }), ant = zero(), porNota = new Map();
   for (const l of lancs) {
     if (l.cancelado) continue;
@@ -1253,13 +1262,25 @@ function relMontar(cp, lancs, notas, ini, fim, comTexto) {
     if (l.data < ini) { ant.BRL += d.BRL; ant.USD += d.USD; continue; }
     const m = d.BRL ? 'BRL' : 'USD', nota = l.nota_id && notas.get(l.nota_id);
     const pix = (l.tipo === 'venda' && contaPor(l.conta_id)?.tipo === 'terceiro') || ['intermediacao', 'pagamento_enviado', 'transferencia_credito'].includes(l.tipo);
-    if (pix && d[m] > 0) {
+    if (r.cliente && d[m] > 0 && ['venda', 'material_retirado'].includes(l.tipo)) {
+      // uma compra por venda (a mesma venda pode ter mais de uma parcela)
+      const c = l.bling_pedido_id && r.compras.find(x => x.id === l.bling_pedido_id && x.emp === l.empresa_id);
+      if (c) c.v += d[m];
+      else r.compras.push({ id: l.bling_pedido_id, emp: l.empresa_id, data: l.data, numero: l.numero_pedido, desc: l.bling_pedido_id ? '' : l.descricao || 'Compra na loja', v: d[m], m });
+    } else if (r.cliente && d[m] < 0 && ['recebimento', 'pagamento_recebido', 'intermediacao'].includes(l.tipo)) {
+      const forma = contaPor(l.conta_id)?.nome || 'Pagamento';
+      r.ent.push({ data: l.data, nome: l.tipo === 'intermediacao' ? relNome(l.descricao) || 'Pix' : forma + (comTexto && l.descricao ? ` - ${relNome(l.descricao)}` : ''), v: -d[m], m });
+    } else if (!r.cliente && pix && d[m] > 0) {
       const nome = l.tipo === 'transferencia_credito' ? `Crédito vindo de ${cpPor(l.contraparte_id)?.nome || 'outro fornecedor'}` : relNome(l.descricao) || contaPor(l.conta_id)?.nome || 'Pagamento';
       r.ent.push({ data: l.data, nome, v: d[m], m });
     } else if (nota && (l.tipo === 'nota_compra' || l.tipo === 'comissao_frete')) {
       let x = porNota.get(l.nota_id);
-      if (!x) porNota.set(l.nota_id, x = { ...nota, datas: new Set(), com: 0, pago: zero() });
-      if (l.tipo === 'comissao_frete') { x.com += d.BRL; x.datas.add(l.data); } else { x.pago.BRL += d.BRL; x.pago.USD += d.USD; x.compra = x.compra || l.data; }
+      if (!x) porNota.set(l.nota_id, x = { ...nota, datas: new Set(), com: 0, pago: zero(), mk: new Map() });
+      if (l.tipo === 'comissao_frete') {
+        x.com += d.BRL; x.datas.add(l.data);
+        const k = relMarkup(l, nota), g = x.mk.get(k ? k.pct : 0) || { pct: k ? k.pct : 0, qtd: 0, base: 0, com: 0 };
+        g.qtd += k ? k.qtd : Number(l.quantidade) || 0; g.base += k ? k.base : 0; g.com += d.BRL; x.mk.set(g.pct, g);
+      } else { x.pago.BRL += d.BRL; x.pago.USD += d.USD; x.compra = x.compra || l.data; }
     } else if (!r.freteiro && ['pedido_fornecedor', 'mercadoria_recebida'].includes(l.tipo)) {
       r.notas.push({ descricao: l.descricao || nomeTipo(l), numero: l.numero_pedido, compra: l.data, datas: new Set(), com: 0, pago: d, avulso: true });
     } else {
@@ -1271,15 +1292,41 @@ function relMontar(cp, lancs, notas, ini, fim, comTexto) {
       if (igual) { igual.BRL += d.BRL; igual.USD += d.USD; } else r.outros.push({ data: l.data, desc, ...d });
     }
   }
-  r.notas = [...porNota.values(), ...r.notas].map(n => ({ ...n, datas: [...n.datas].sort() })).sort((a, b) => (a.datas[0] || a.compra).localeCompare(b.datas[0] || b.compra) || (a.id || 0) - (b.id || 0));
+  r.notas = [...porNota.values(), ...r.notas].map(n => ({ ...n, datas: [...n.datas].sort(), mk: [...(n.mk || new Map()).values()].sort((a, b) => a.pct - b.pct) })).sort((a, b) => (a.datas[0] || a.compra).localeCompare(b.datas[0] || b.compra) || (a.id || 0) - (b.id || 0));
   for (const m of ['BRL', 'USD']) {
     const soma = (a, f) => a.reduce((t, x) => t + f(x), 0);
-    const x = { ant: ant[m], ent: soma(r.ent, e => e.m === m ? e.v : 0), notas: soma(r.notas, n => n.pago[m] + (m === 'BRL' ? n.com : 0)), outros: soma(r.outros, o => o[m]) };
+    const x = { ant: ant[m], ent: soma(r.ent, e => e.m === m ? (r.cliente ? -e.v : e.v) : 0), notas: soma(r.compras, c => c.m === m ? c.v : 0) + soma(r.notas, n => n.pago[m] + (m === 'BRL' ? n.com : 0)), outros: soma(r.outros, o => o[m]) };
     r.t[m] = { ...x, fim: x.ant + x.ent + x.notas + x.outros };
   }
   r.moedas = ['BRL', 'USD'].filter(m => Object.values(r.t[m]).some(Boolean));
   if (!r.moedas.length) r.moedas = ['BRL'];
   return r;
+}
+// produtos de cada compra do cliente: ficam no Bling/GestãoClick, o app só guarda o número da venda
+const relItens = new Map();   // já buscados nesta sessão (a chave tem o valor: venda alterada é buscada de novo)
+async function relProdutos(r, andamento) {
+  const chave = c => `${c.emp}:${c.id}:${c.v}`, buscar = r.compras.filter(c => c.id && !relItens.has(chave(c)));
+  let feitas = 0;
+  for (const emp of new Set(buscar.map(c => c.emp))) {
+    const l = buscar.filter(c => c.emp === emp);
+    for (let i = 0; i < l.length; i += 20) {
+      andamento(feitas, buscar.length);
+      const parte = l.slice(i, i + 20), { vendas } = await chamarBling({ acao: 'itens_vendas', empresa: emp, ids: parte.map(c => c.id) });
+      for (const c of parte) { const v = (vendas || []).find(x => Number(x.id) === Number(c.id)); if (v && !v.erro && v.itens?.length) relItens.set(chave(c), v); }
+      feitas += parte.length;
+    }
+  }
+  for (const c of r.compras) {
+    const v = c.id && relItens.get(chave(c));
+    if (!v) { if (c.id) r.semItens++; continue; }
+    // as linhas fecham com o valor da compra no caixa: frete, desconto e parte paga em outra forma aparecem à parte
+    const itens = v.itens.map(i => ({ nome: i.nome || 'Produto', qtd: Number(i.qtd), v: centavos(i.total) })), frete = centavos(v.frete), total = centavos(v.total);
+    const resto = total - frete - itens.reduce((t, i) => t + i.v, 0), dif = c.v - total;
+    if (frete) itens.push({ nome: 'Frete', v: frete });
+    if (resto) itens.push({ nome: resto < 0 ? 'Desconto' : 'Acréscimo', v: resto });
+    if (dif) itens.push({ nome: dif < 0 ? 'Pago na hora, em outra forma' : 'Frete ou acréscimo', v: dif });
+    c.itens = itens;
+  }
 }
 // a logo vira PNG no tamanho do papel (o PDF não aceita webp)
 function relLogo(src, borda) {
@@ -1297,7 +1344,9 @@ function relLogo(src, borda) {
     img.onerror = () => falha(new Error('Não consegui abrir a logo.')); img.src = src;
   });
 }
-function relPdf(r, marca, logo) {
+// modelo 'resumo' = quadros no topo; 'dias' = compacto, entradas somadas por dia em duas colunas e fechamento no fim
+function relPdf(r, marca, logo, { markup: comMarkup = true, produtos: comProdutos = true, modelo = 'resumo' } = {}) {
+  const dias = modelo === 'dias';
   const d = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true }), W = 210, M = 14, C = REL_MARCAS[marca];
   // a fonte do PDF não tem todos os símbolos: troca traços e tira o que ela não desenha (emoji)
   const limpo = s => String(s ?? '').replace(/[–—−]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[^\x20-\x7e\xa0-\xff]/g, '').trim();
@@ -1307,69 +1356,153 @@ function relPdf(r, marca, logo) {
   const comSinal = (v, m, mais = true) => !v ? (mais ? '-' : val(0, m)) : (v < 0 ? '- ' : mais ? '+ ' : '') + val(v, m);
   const periodo = `${dataBR(r.ini)} a ${dataBR(r.fim)}`, nome = limpo(r.cp.nome);
 
-  d.setFillColor(...C.faixa); d.rect(0, 0, W, 34, 'F');
-  if (C.fundoLogo) caixa(M, 7, 21, 20, C.fundoLogo, 2);
-  const lado = C.fundoLogo ? 18 : 26, xl = C.fundoLogo ? M + 1.5 : M, xt = C.fundoLogo ? M + 27 : M + 32;
-  d.addImage(logo.url, 'PNG', xl, 17 - lado * logo.prop / 2, lado, lado * logo.prop, 'logo', 'FAST');
-  T(nome, xt, 17, { t: nome.length > 24 ? 14 : 20, b: 1, c: [255, 255, 255] });
-  T({ freteiro: 'Relatório do freteiro', fornecedor: 'Relatório do fornecedor' }[r.cp.tipo] || 'Relatório de conta', xt, 24, { t: 10, c: C.faixaSub });
-  T('Período', W - M, 14, { t: 8.5, c: C.faixaSub, a: 'right' }); T(periodo, W - M, 20.5, { t: 12, b: 1, c: [255, 255, 255], a: 'right' });
-
-  // quadros do topo
   const pagouNota = r.notas.some(n => n.pago.BRL || n.pago.USD);
-  const quadros = [['Saldo anterior', 'ant'], ['Entradas', 'ent'], [!r.freteiro ? 'Pedidos' : pagouNota ? 'Notas e comissões' : 'Comissões', 'notas']];
+  const rotEnt = r.cliente ? 'Pagamentos' : 'Entradas', quadros = [['Saldo anterior', 'ant'], [rotEnt, 'ent'], [r.cliente ? 'Compras' : !r.freteiro ? 'Pedidos' : pagouNota ? 'Notas e comissões' : 'Comissões', 'notas']];
   if (r.outros.length) quadros.push(['Acertos', 'outros']);
   quadros.push(['Saldo final', 'fim']);
-  const vao = 3, lq = (W - 2 * M - vao * (quadros.length - 1)) / quadros.length, aq = 10 + r.moedas.length * 6.5;
-  quadros.forEach(([rotulo, k], i) => {
-    const x = M + i * (lq + vao), ult = k === 'fim', cor = ult ? C.finalTxt : C.txt;
-    caixa(x, 41, lq, aq, ult ? C.final : C.claro);
-    T(rotulo, x + 3, 46.5, { t: 8, c: ult ? C.finalTxt : C.apagado });
-    r.moedas.forEach((m, j) => {
-      const s = comSinal(r.t[m][k], m, !['ant', 'fim'].includes(k)); let t = 10;
-      d.setFont('helvetica', 'bold'); d.setFontSize(t); while (t > 7 && d.getTextWidth(s) > lq - 5) d.setFontSize(t -= .5);
-      T(s, x + 3, 53 + j * 6.5, { t, b: 1, c: cor });
+  const fraseDe = v => !v ? 'Conta zerada' : r.cliente ? (v > 0 ? `${nome} deve à ${C.nome}` : `Crédito de ${nome} na ${C.nome}`) : v < 0 ? `${C.nome} deve a ${nome}` : `Saldo a favor da ${C.nome}`;
+  const somaTxt = f => ['BRL', 'USD'].filter(m => f(m)).map(m => val(f(m), m)).join(' / ');
+  const cabeNaLargura = (s, w, t, min = 6.5) => { d.setFont('helvetica', 'bold'); d.setFontSize(t); while (t > min && d.getTextWidth(limpo(s)) > w) d.setFontSize(t -= .5); return t; };
+  let y;
+  if (dias) {
+    const lado = C.fundoLogo ? 18 : 24;
+    T(nome, M, 19, { t: nome.length > 24 ? 16 : 22, b: 1 });
+    T(`${{ freteiro: 'Freteiro', fornecedor: 'Fornecedor', cliente: 'Cliente' }[r.cp.tipo] || 'Conta'}  |  ${periodo}`, M, 25.5, { t: 10, c: C.apagado });
+    d.addImage(logo.url, 'PNG', W - M - lado, 18 - lado * logo.prop / 2, lado, lado * logo.prop, 'logo', 'FAST');
+    y = 40;
+  } else {
+    d.setFillColor(...C.faixa); d.rect(0, 0, W, 34, 'F');
+    if (C.fundoLogo) caixa(M, 7, 21, 20, C.fundoLogo, 2);
+    const lado = C.fundoLogo ? 18 : 26, xl = C.fundoLogo ? M + 1.5 : M, xt = C.fundoLogo ? M + 27 : M + 32;
+    d.addImage(logo.url, 'PNG', xl, 17 - lado * logo.prop / 2, lado, lado * logo.prop, 'logo', 'FAST');
+    T(nome, xt, 17, { t: nome.length > 24 ? 14 : 20, b: 1, c: [255, 255, 255] });
+    T({ freteiro: 'Relatório do freteiro', fornecedor: 'Relatório do fornecedor', cliente: 'Relatório do cliente' }[r.cp.tipo] || 'Relatório de conta', xt, 24, { t: 10, c: C.faixaSub });
+    T('Período', W - M, 14, { t: 8.5, c: C.faixaSub, a: 'right' }); T(periodo, W - M, 20.5, { t: 12, b: 1, c: [255, 255, 255], a: 'right' });
+
+    // quadros do topo
+    const vao = 3, lq = (W - 2 * M - vao * (quadros.length - 1)) / quadros.length, aq = 10 + r.moedas.length * 6.5;
+    quadros.forEach(([rotulo, k], i) => {
+      const x = M + i * (lq + vao), ult = k === 'fim', cor = ult ? C.finalTxt : C.txt;
+      caixa(x, 41, lq, aq, ult ? C.final : C.claro);
+      T(rotulo, x + 3, 46.5, { t: 8, c: ult ? C.finalTxt : C.apagado });
+      r.moedas.forEach((m, j) => {
+        const s = comSinal(r.t[m][k], m, !['ant', 'fim'].includes(k)); let t = 10;
+        d.setFont('helvetica', 'bold'); d.setFontSize(t); while (t > 7 && d.getTextWidth(s) > lq - 5) d.setFontSize(t -= .5);
+        T(s, x + 3, 53 + j * 6.5, { t, b: 1, c: cor });
+      });
     });
-  });
-  let y = 41 + aq + 11;
+    y = 41 + aq + 11;
+  }
 
   const cabe = h => { if (y + h > 280) { d.addPage(); y = 20; } };
-  const secao = (t, h = 26) => { cabe(h); T(t, M, y, { t: 12.5, b: 1, c: C.titulo }); y += 2.5; };
-  const tabela = (head, body, foot, cols) => {
+  const secao = (t, h = 26, total = '') => {
+    cabe(h);
+    if (dias) {
+      d.setFillColor(...C.titulo); d.rect(M, y - 4.6, 1.4, 6, 'F');
+      T(t, M + 4, y, { t: 12, b: 1 }); if (total) T(total, W - M, y, { t: 12, b: 1, c: C.titulo, a: 'right' });
+      y += 3;
+    } else { T(t, M, y, { t: 12.5, b: 1, c: C.titulo }); y += 2.5; }
+  };
+  const tabela = (head, body, foot, cols, fonte = 9, linha) => {
+    const lado = dias ? { left: 0, right: 1 } : fonte < 9 ? { left: 2, right: 2 } : { left: 2.5, right: 2.5 };
     d.autoTable({
       startY: y, margin: { left: M, right: M, top: 16, bottom: 17 }, theme: 'plain', showFoot: 'lastPage', rowPageBreak: 'avoid', columnStyles: cols,
-      head: [head], body: body.map(l => l.map(limpo)), foot,
-      styles: { font: 'helvetica', fontSize: 9, textColor: C.txt, cellPadding: { top: 1.3, bottom: 1.3, left: 2.5, right: 2.5 } },
-      headStyles: { fillColor: C.cab, textColor: C.cabTxt, fontStyle: 'bold', fontSize: 8.5 },
-      alternateRowStyles: { fillColor: C.claro }, footStyles: { fontStyle: 'bold', fillColor: C.pe, textColor: C.txt },
-      didParseCell: h => { if (h.section !== 'body' && cols[h.column.index]?.halign) h.cell.styles.halign = cols[h.column.index].halign; },
+      head: [head], body: body.map(l => l.map(limpo)), foot: dias ? undefined : foot,
+      styles: { font: 'helvetica', fontSize: dias ? 8.5 : fonte, textColor: C.txt, cellPadding: { top: 1.3, bottom: 1.3, ...lado }, ...(dias && { lineColor: C.linha, lineWidth: { bottom: .15 } }) },
+      headStyles: dias ? { textColor: C.apagado, fontStyle: 'normal', fontSize: 8 } : { fillColor: C.cab, textColor: C.cabTxt, fontStyle: 'bold', fontSize: 8.5 },
+      alternateRowStyles: dias ? {} : { fillColor: C.claro }, footStyles: { fontStyle: 'bold', fillColor: C.pe, textColor: C.txt },
+      didParseCell: h => { if (linha && !dias) linha(h); if (h.section !== 'body' && cols[h.column.index]?.halign) h.cell.styles.halign = cols[h.column.index].halign; },
     });
     y = d.lastAutoTable.finalY + 10;
   };
   const dir = w => ({ halign: 'right', cellWidth: w }), alturaTab = n => 14 + Math.min(n, 8) * 6;
   const vazio = t => { T(t, M, y + 4, { c: C.apagado }); y += 14; };
 
-  secao('Entradas');
-  if (!r.ent.length) vazio('Nenhuma entrada no período.');
-  else tabela(['Data', 'Nome no Pix', 'Valor'], r.ent.map(x => [dataBR(x.data), x.nome, val(x.v, x.m)]),
-    r.moedas.filter(m => r.t[m].ent).map((m, i) => ['', i ? '' : `Total (${r.ent.length} entrada${r.ent.length > 1 ? 's' : ''})`, val(r.t[m].ent, m)]), { 0: { cellWidth: 28 }, 2: dir(36) });
+  secao(dias ? `${rotEnt} por dia` : rotEnt, 26, somaTxt(m => r.t[m].ent));
+  if (!r.ent.length) vazio(r.cliente ? 'Nenhum pagamento no período.' : 'Nenhuma entrada no período.');
+  else if (dias) {
+    // dia (com o total) e embaixo as entradas dele; enche a coluna da esquerda e depois a da direita
+    const vaoCol = 8, larg = (W - 2 * M - vaoCol) / 2, alt = 4.7, itens = [];
+    for (const dia of new Set(r.ent.map(x => x.data))) {
+      const l = r.ent.filter(x => x.data === dia);
+      itens.push({ dia, total: somaTxt(m => l.reduce((t, x) => t + (x.m === m ? x.v : 0), 0)) }, ...l);
+    }
+    // distribui a partir do item i em duas colunas de altura h; devolve onde cada um cai e o próximo item
+    const distribui = (i, h) => {
+      const pos = []; let maior = 0;
+      for (let col = 0; col < 2 && i < itens.length; col++) {
+        let yy = 0;
+        if (!itens[i].dia) { pos.push({ col, y: 0, dia: itens[i].data, total: '', segue: true }); yy = 6.2; }
+        while (i < itens.length) {
+          const x = itens[i], topo = x.dia && yy ? 1.2 : 0;
+          if (yy + topo + (x.dia ? 6.2 + alt : alt) > h) break;   // o dia não fica sozinho no pé da coluna
+          pos.push({ ...x, col, y: yy + topo }); yy += topo + (x.dia ? 6.2 : alt); i++;
+        }
+        maior = Math.max(maior, yy);
+      }
+      return { pos, i, maior };
+    };
+    const encurta = (s, w) => { s = limpo(s); d.setFont('helvetica', 'normal'); d.setFontSize(8.5); if (d.getTextWidth(s) <= w) return s; while (d.getTextWidth(s + '...') > w) s = s.slice(0, -1); return s.trimEnd() + '...'; };
+    y += 2;
+    for (let i = 0; i < itens.length;) {
+      const max = 279 - y; let h = 12, f = distribui(i, h);
+      while (f.i < itens.length && h < max) f = distribui(i, h = Math.min(max, h + 2));   // menor altura em que tudo cabe
+      for (const p of f.pos) {
+        const x = M + p.col * (larg + vaoCol), yy = y + p.y + 3.2;
+        if (p.dia) {
+          T(dataBR(p.dia) + (p.segue ? ' (continua)' : ''), x, yy, { b: 1, c: C.titulo }); if (p.total) T(p.total, x + larg, yy, { b: 1, c: C.titulo, a: 'right' });
+          d.setDrawColor(...C.linha); d.setLineWidth(.25); d.line(x, yy + 1.5, x + larg, yy + 1.5);
+        } else { const v = val(p.v, p.m); T(encurta(p.nome, larg - 28), x, yy, { t: 8.5 }); T(v, x + larg, yy, { t: 8.5, a: 'right' }); }
+      }
+      i = f.i;
+      if (i < itens.length) { d.addPage(); y = 18; } else y += f.maior + 10;
+    }
+  } else tabela(['Data', r.cliente ? 'Pagamento' : 'Nome no Pix', 'Valor'], r.ent.map(x => [dataBR(x.data), x.nome, val(x.v, x.m)]),
+    r.moedas.filter(m => r.t[m].ent).map((m, i) => ['', i ? '' : `Total (${r.ent.length} ${r.cliente ? 'pagamento' : 'entrada'}${r.ent.length > 1 ? 's' : ''})`, val(r.t[m].ent, m)]), { 0: { cellWidth: 28 }, 2: dir(36) });
 
-  secao(r.freteiro ? 'Notas e comissões' : 'Pedidos', alturaTab(r.notas.length));
+  secao(r.cliente ? 'Compras' : r.freteiro ? 'Notas e comissões' : 'Pedidos', alturaTab(r.cliente ? r.compras.length : r.notas.length), somaTxt(m => r.t[m].notas));
   const curta = s => dataBR(s).slice(0, 5), titulo = n => [n.id || n.numero, n.descricao].filter(Boolean).join(' - ');
   const cambio = n => n.avulso || n.moeda === 'BRL' ? '-' : Number(n.cambio).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  if (!r.notas.length) vazio(r.freteiro ? 'Nenhuma nota no período.' : 'Nenhum pedido no período.');
+  if (r.cliente) {
+    const n2 = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 }), menos = (v, m) => (v < 0 ? '- ' : '') + val(v, m);
+    const totais = r.moedas.filter(m => r.t[m].notas), vendas = `Total (${r.compras.length} compra${r.compras.length > 1 ? 's' : ''})`;
+    const cor = l => h => { if (h.section === 'body') h.cell.styles.fillColor = l[h.row.index].k % 2 ? [255, 255, 255] : C.claro; };   // uma cor por compra
+    if (!r.compras.length) vazio('Nenhuma compra no período.');
+    else if (comProdutos) {
+      const l = r.compras.flatMap((c, k) => (c.itens || [{ nome: c.desc || 'Produtos não encontrados', v: c.v }]).map((i, j) => ({ c, i, j, k })));
+      const pecas = l.reduce((t, x) => t + (x.i.qtd || 0), 0);
+      tabela(['Data', 'Venda', 'Produto', 'Qtd.', 'Unitário', 'Total'],
+        l.map(({ c, i, j }) => [j ? '' : dataBR(c.data), j ? '' : c.numero || '-', i.nome, i.qtd ? n2(i.qtd) : '', i.qtd ? val(Math.round(i.v / i.qtd), c.m) : '', menos(i.v, c.m)]),
+        totais.map((m, i) => ['', '', i ? '' : vendas, i ? '' : n2(pecas), '', val(r.t[m].notas, m)]),
+        { 0: { cellWidth: 23 }, 1: { cellWidth: 17 }, 3: dir(13), 4: dir(27), 5: dir(29) }, 9, cor(l));
+      if (dias && pecas) { y -= 6; T(`${n2(pecas)} peça${pecas > 1 ? 's' : ''} em ${r.compras.length} compra${r.compras.length > 1 ? 's' : ''}`, M, y, { t: 8, c: C.apagado }); y += 11; }
+    } else tabela(['Data', 'Venda', 'Valor'], r.compras.map(c => [dataBR(c.data), c.numero || c.desc || '-', val(c.v, c.m)]), totais.map((m, i) => ['', i ? '' : vendas, val(r.t[m].notas, m)]), { 0: { cellWidth: 28 }, 2: dir(36) });
+  } else if (!r.notas.length) vazio(r.freteiro ? 'Nenhuma nota no período.' : 'Nenhum pedido no período.');
   else if (r.freteiro) {
     const reais = n => n.moeda === 'BRL' ? n.total : Math.round(n.total * Number(n.cambio)), usd = r.notas.filter(n => n.moeda !== 'BRL');
     // nota que ele mesmo pagou, mas lançada antes do início: já está no saldo anterior
     const antes = n => n.freteiro_id === n.fornecedor_id && !n.pago.BRL && !n.pago.USD;
-    tabela(['Chegada', 'Nota', 'Valor da nota', 'Dólar', 'Valor em R$', 'Comissão'],
-      r.notas.map(n => [!n.datas.length ? 'a caminho' : n.datas.length > 1 ? `${curta(n.datas[0])} a ${curta(n.datas.at(-1))}` : curta(n.datas[0]), titulo(n) + (antes(n) ? ' *' : ''), val(n.total, n.moeda), cambio(n), val(reais(n), 'BRL'), n.com ? val(n.com, 'BRL') : '-']),
-      [['', 'Total', usd.length ? val(usd.reduce((t, n) => t + n.total, 0), 'USD') : '', '', val(r.notas.reduce((t, n) => t + reais(n), 0), 'BRL'), val(r.notas.reduce((t, n) => t + n.com, 0), 'BRL')]],
-      { 0: { cellWidth: 27 }, 2: dir(30), 3: dir(15), 4: dir(32), 5: dir(29) });
+    // porcentagens cobradas na nota: "16%" ou "5% a 16%"
+    const p = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%', pcts = n => { const x = n.mk.filter(k => k.pct).map(k => k.pct); return !x.length ? '-' : x.length > 1 ? `${p(x[0])} a ${p(x.at(-1))}` : p(x[0]); };
+    const mk = (a, ...v) => comMarkup ? [...a.slice(0, 5), ...v, a[5]] : a;
+    tabela(mk(['Chegada', 'Nota', 'Valor da nota', 'Dólar', 'Valor em R$', 'Comissão'], 'Markup'),
+      r.notas.map(n => mk([!n.datas.length ? 'a caminho' : n.datas.length > 1 ? `${curta(n.datas[0])} a ${curta(n.datas.at(-1))}` : curta(n.datas[0]), titulo(n) + (antes(n) ? ' *' : ''), val(n.total, n.moeda), cambio(n), val(reais(n), 'BRL'), n.com ? val(n.com, 'BRL') : '-'], pcts(n))),
+      [mk(['', 'Total', usd.length ? val(usd.reduce((t, n) => t + n.total, 0), 'USD') : '', '', val(r.notas.reduce((t, n) => t + reais(n), 0), 'BRL'), val(r.notas.reduce((t, n) => t + n.com, 0), 'BRL')], '')],
+      comMarkup ? { 0: { cellWidth: 25 }, 2: dir(27), 3: dir(13), 4: dir(28), 5: dir(21), 6: dir(26) } : { 0: { cellWidth: 27 }, 2: dir(30), 3: dir(15), 4: dir(32), 5: dir(29) }, comMarkup ? 8.5 : 9);
     const obs = [];
     if (r.notas.some(antes)) obs.push('* Nota lançada antes deste período: o valor dela já está no saldo anterior.');
     if (r.notas.some(n => n.freteiro_id !== n.fornecedor_id)) obs.push(pagouNota || r.notas.some(antes) ? 'Notas pagas a outro fornecedor: no saldo entra só a comissão.' : 'O valor das notas é informativo: no saldo entram as comissões.');
     if (obs.length) { y -= 6; obs.forEach(o => { T(o, M, y, { t: 8, c: C.apagado }); y += 4; }); y += 7; }
+    const comCom = r.notas.filter(n => n.mk.length);
+    if (comMarkup && comCom.length) {   // conta aberta: valor das peças que chegaram x porcentagem = comissão
+      const linhas = comCom.flatMap(n => n.mk.map((k, i) => ({ n, k, i })));
+      secao('Markup cobrado', alturaTab(linhas.length), somaTxt(m => m === 'BRL' && linhas.reduce((t, x) => t + x.k.com, 0)));
+      tabela(['Nota', 'Markup', 'Peças', 'Valor que chegou', 'Comissão'],
+        linhas.map(({ n, k, i }) => [i ? '' : titulo(n), k.pct ? p(k.pct) : '-', k.qtd.toLocaleString('pt-BR'), k.base ? val(k.base, 'BRL') : '-', val(k.com, 'BRL')]),
+        [['Total', '', linhas.reduce((t, x) => t + x.k.qtd, 0).toLocaleString('pt-BR'), val(linhas.reduce((t, x) => t + x.k.base, 0), 'BRL'), val(linhas.reduce((t, x) => t + x.k.com, 0), 'BRL')]],
+        { 1: dir(22), 2: dir(20), 3: dir(36), 4: dir(34) }, 9,
+        h => { if (h.section === 'body') h.cell.styles.fillColor = comCom.indexOf(linhas[h.row.index].n) % 2 ? [255, 255, 255] : C.claro; });   // uma cor por nota
+    }
   } else {
     const v = n => ['BRL', 'USD'].filter(m => n.pago[m]).map(m => val(n.pago[m], m)).join(' / ');
     tabela(['Data', 'Pedido', 'Dólar', 'Valor do pedido'], r.notas.map(n => [dataBR(n.compra), titulo(n), cambio(n), v(n)]),
@@ -1379,33 +1512,55 @@ function relPdf(r, marca, logo) {
     secao('Acertos', alturaTab(r.outros.length));
     tabela(['Data', 'Descrição', ...r.moedas.map(m => m === 'BRL' ? 'Reais' : 'Dólar')], r.outros.map(o => [dataBR(o.data), o.desc, ...r.moedas.map(m => comSinal(o[m], m))]), undefined, { 0: { cellWidth: 28 }, 2: dir(36), 3: dir(36) });
   }
-  const linhas = r.moedas.filter(m => r.t[m].fim), alt = 8 + Math.max(1, linhas.length) * 11; y -= 3; cabe(alt - 4);
-  caixa(M, y, W - 2 * M, alt, C.faixa, 2);
-  if (!linhas.length) T('Conta zerada', M + 6, y + 11, { t: 12, c: [255, 255, 255] });
-  linhas.forEach((m, i) => {
-    const v = r.t[m].fim, yy = y + 11 + i * 11;
-    T(v < 0 ? `${C.nome} deve a ${nome}` : `Saldo a favor da ${C.nome}`, M + 6, yy, { t: 12, c: [255, 255, 255] });
-    T(val(v, m), W - M - 6, yy + .3, { t: 17, b: 1, c: marca === 'zen' ? C.finalTxt : [255, 255, 255], a: 'right' });
-  });
+  if (dias) {
+    // fechamento: a conta inteira numa linha por moeda
+    const alt = 22, final = 62, passos = quadros.slice(0, -1), w = (W - 2 * M - final) / passos.length;
+    y += 2; cabe(r.moedas.length * 26 + 3); secao('Fechamento'); y += 1;
+    for (const m of r.moedas) {
+      const v = r.t[m].fim, x0 = W - M - final, cor = marca === 'zen' ? C.finalTxt : [255, 255, 255];
+      d.setDrawColor(...C.linha); d.setLineWidth(.3); d.rect(M, y, W - 2 * M - final, alt);
+      passos.forEach(([rotulo, k], j) => {
+        const x = M + j * w, s = comSinal(r.t[m][k], m, k !== 'ant');
+        if (j) d.line(x, y, x, y + alt);
+        T(rotulo, x + 2.5, y + 8, { t: 8, c: C.apagado }); T(s, x + 2.5, y + 14.5, { t: cabeNaLargura(s, w - 4, 8.5), b: 1 });
+      });
+      const frase = fraseDe(v);
+      d.setFillColor(...((r.cliente ? v > 0 : v < 0) ? C.deve : C.final)); d.rect(x0, y, final, alt, 'F');
+      T(frase, x0 + final / 2, y + 8.5, { t: cabeNaLargura(frase, final - 5, 9.5), c: [255, 255, 255], a: 'center' });
+      T(val(v, m), x0 + final / 2, y + 16.5, { t: 14, b: 1, c: cor, a: 'center' });
+      y += alt + 4;
+    }
+  } else {
+    const linhas = r.moedas.filter(m => r.t[m].fim), alt = 8 + Math.max(1, linhas.length) * 11; y -= 3; cabe(alt - 4);
+    caixa(M, y, W - 2 * M, alt, C.faixa, 2);
+    if (!linhas.length) T('Conta zerada', M + 6, y + 11, { t: 12, c: [255, 255, 255] });
+    linhas.forEach((m, i) => {
+      const v = r.t[m].fim, yy = y + 11 + i * 11;
+      T(fraseDe(v), M + 6, yy, { t: 12, c: [255, 255, 255] });
+      T(val(v, m), W - M - 6, yy + .3, { t: 17, b: 1, c: marca === 'zen' ? C.finalTxt : [255, 255, 255], a: 'right' });
+    });
+  }
   const pags = d.getNumberOfPages();
   for (let i = 1; i <= pags; i++) { d.setPage(i); T(`${nome}  |  ${periodo}`, M, 290, { t: 7.5, c: C.apagado }); T(`Página ${i} de ${pags}`, W - M, 290, { t: 7.5, c: C.apagado, a: 'right' }); }
   d.setProperties({ title: `${nome} - ${periodo}` });
   return d;
 }
 const relArquivo = r => `${r.cp.nome.replace(/[\\/:*?"<>|]+/g, '-').trim()} ${dataBR(r.ini).replace(/\//g, '-')} a ${dataBR(r.fim).replace(/\//g, '-')}.pdf`;
+// o servidor devolve no máximo 1000 linhas por vez
+async function relTudo(consulta) {
+  const tudo = [];
+  for (let de = 0; ; de += 1000) { const p = await q(consulta().range(de, de + 999)); tudo.push(...p); if (p.length < 1000) return tudo; }
+}
 async function relDados(cp, ini, fim, comTexto) {
-  const lancs = [];
-  for (let de = 0; ; de += 1000) {   // o servidor devolve no máximo 1000 por vez
-    const p = await q(sb.from('lancamentos').select('*').in('empresa_id', empresasSaldo()).or(`contraparte_id.eq.${cp.id},contraparte_destino_id.eq.${cp.id}`).order('data').order('id').range(de, de + 999));
-    lancs.push(...p); if (p.length < 1000) break;
-  }
+  const lancs = await relTudo(() => sb.from('lancamentos').select('*').in('empresa_id', empresasSaldo()).or(`contraparte_id.eq.${cp.id},contraparte_destino_id.eq.${cp.id}`).order('data').order('id'));
   const ids = [...new Set(lancs.map(l => l.nota_id).filter(Boolean))], notas = new Map();
   if (ids.length) {
-    const [ns, vs] = await Promise.all([
+    const [ns, vs, itens] = await Promise.all([
       q(sb.from('notas_entrada').select('id,descricao,cambio,moeda,freteiro_id,fornecedor_id').in('id', ids)),
       q(sb.from('lancamentos').select('nota_id,valor').eq('tipo', 'nota_compra').eq('cancelado', false).in('nota_id', ids)),
+      cp.tipo === 'freteiro' ? relTudo(() => sb.from('notas_itens').select('id,nota_id,descricao,preco_unit_usd').in('nota_id', ids).order('id')) : [],
     ]);
-    ns.forEach(n => notas.set(n.id, { ...n, total: vs.filter(v => v.nota_id === n.id).reduce((t, v) => t + centavos(v.valor), 0) }));
+    ns.forEach(n => notas.set(n.id, { ...n, itens: itens.filter(i => i.nota_id === n.id), total: vs.filter(v => v.nota_id === n.id).reduce((t, v) => t + centavos(v.valor), 0) }));
   }
   const r = relMontar(cp, lancs, notas, ini, fim, comTexto);
   // sem nada depois da data final, o saldo do relatório tem de ser igual ao da tela
@@ -1415,36 +1570,46 @@ async function relDados(cp, ini, fim, comTexto) {
   }
   return r;
 }
+// markup só existe para freteiro; produtos, para cliente
+const relOpcoes = () => { const t = cpPor(+$('relCp').value)?.tipo; $('relMarkupOp').hidden = t !== 'freteiro'; $('relProdutosOp').hidden = t !== 'cliente'; };
 function renderRelatorio() {
-  const sel = $('relCp'), antes = sel.value, grupos = [['freteiro', 'Freteiros'], ['fornecedor', 'Fornecedores'], ['', 'Outros']];
-  const doGrupo = g => st.contrapartes.filter(c => relTemRelatorio(c) && (g ? c.tipo === g : !['freteiro', 'fornecedor'].includes(c.tipo)));
+  const sel = $('relCp'), antes = sel.value, grupos = [['freteiro', 'Freteiros'], ['fornecedor', 'Fornecedores'], ['cliente', 'Clientes'], ['', 'Outros']];
+  const doGrupo = g => st.contrapartes.filter(c => g ? c.tipo === g : !['freteiro', 'fornecedor', 'cliente'].includes(c.tipo));
   sel.innerHTML = '<option value="">Escolha um nome</option>' + grupos.map(([g, t]) => { const l = doGrupo(g); return l.length ? `<optgroup label="${t}">${l.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</optgroup>` : ''; }).join('');
   sel.value = antes; if (sel.selectedIndex < 0) sel.value = '';
   if (!$('relFim').value) { porData('relFim', hojeISO()); porData('relIni', hojeISO().slice(0, 8) + '01'); }
-  $('ccRelatorio').hidden = !relTemRelatorio(cpPor(st.cpSel));
+  relOpcoes();
+  $('ccRelatorio').hidden = !cpPor(st.cpSel);
 }
 $('ccRelatorio').addEventListener('click', () => {
-  $('relCp').value = st.cpSel; $('relErro').textContent = ''; $('relPronto').hidden = true;
+  $('relCp').value = st.cpSel; relOpcoes(); $('relErro').textContent = ''; $('relPronto').hidden = true;
   $('relForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('relIni').focus({ preventScroll: true });
 });
-$('relForm').addEventListener('input', () => { $('relPronto').hidden = true; $('relErro').textContent = ''; });
+try { $('relModelo').value = localStorage.getItem('relModelo') === 'dias' ? 'dias' : 'resumo'; } catch { /* sem storage */ }
+$('relModelo').addEventListener('change', e => { try { localStorage.setItem('relModelo', e.target.value); } catch { /* sem storage */ } });
+$('relForm').addEventListener('input', () => { relOpcoes(); $('relPronto').hidden = true; $('relErro').textContent = ''; });
 $('relForm').addEventListener('submit', async e => {
   e.preventDefault();
   const erro = m => { $('relErro').textContent = m; }, cp = cpPor(+$('relCp').value), ini = lerData('relIni'), fim = lerData('relFim');
   erro(''); $('relPronto').hidden = true;
-  if (!cp) return erro('Escolha o fornecedor ou freteiro.');
+  if (!cp) return erro('Escolha um nome.');
   if (!ini || !fim) return erro('Preencha as duas datas (dd/mm/aaaa).');
   if (ini > fim) return erro('A data de início é depois da data final.');
   const marca = ehZen() ? 'zen' : 'storys', bt = $('relGerar'); bt.disabled = true; bt.textContent = 'Gerando...';
   try {
     const [r, logo] = await Promise.all([relDados(cp, ini, fim, $('relTexto').checked), relLogo(REL_MARCAS[marca].logo, REL_MARCAS[marca].borda), cmpScript('jspdf').then(() => cmpScript('autotable'))]);
-    if (!r.ent.length && !r.notas.length && !r.outros.length && !r.t.BRL.fim && !r.t.USD.fim) throw new Error(`${cp.nome} não tem movimento nem saldo até ${dataBR(fim)}.`);
-    const nome = relArquivo(r), url = URL.createObjectURL(relPdf(r, marca, logo).output('blob'));
+    if (!r.ent.length && !r.notas.length && !r.compras.length && !r.outros.length && !r.t.BRL.fim && !r.t.USD.fim) throw new Error(r.esperando ? `${cp.nome} só tem lançamento sem o seu OK até ${dataBR(fim)} (${r.esperando}). Confira no caixa antes.` : `${cp.nome} não tem movimento nem saldo até ${dataBR(fim)}.`);
+    const produtos = $('relProdutos').checked;
+    if (r.cliente && produtos) {
+      try { await relProdutos(r, (n, t) => { bt.textContent = `Buscando produtos ${n}/${t}...`; }); }
+      catch (e) { throw new Error(`Não consegui buscar os produtos: ${msgErro(e).replace(/[.\s]+$/, "")}. Tente de novo ou desmarque "Mostrar os produtos".`); }
+    }
+    const nome = relArquivo(r), url = URL.createObjectURL(relPdf(r, marca, logo, { markup: $('relMarkup').checked, produtos, modelo: $('relModelo').value }).output('blob'));
     if (renderRelatorio.url) URL.revokeObjectURL(renderRelatorio.url);
     renderRelatorio.url = url;
     const a = document.createElement('a'); a.href = url; a.download = nome; document.body.append(a); a.click(); a.remove();
     $('relAbrir').href = url; $('relNomeArq').textContent = nome;
-    $('relEspera').textContent = r.esperando ? `${r.esperando} lançamento(s) até ${dataBR(fim)} ainda sem o seu OK ficaram de fora.` : '';
+    $('relEspera').textContent = [r.esperando && `${r.esperando} lançamento(s) até ${dataBR(fim)} ainda sem o seu OK ficaram de fora.`, r.semItens && `${r.semItens} compra(s) sem a lista de produtos: a venda não foi encontrada no ${ERP().nome}.`].filter(Boolean).join(' ');
     $('relPronto').hidden = false;
   } catch (err) { erro(msgErro(err)); }
   bt.disabled = false; bt.textContent = 'Gerar PDF';
@@ -3845,7 +4010,7 @@ $('fpLinhas').addEventListener('click', async e => {
 // A conversa com o Bling é feita pela função do servidor (supabase/functions/bling):
 // a chave secreta do Bling nunca passa pelo navegador.
 async function chamarBling(corpo) {
-  const { data, error } = await sb.functions.invoke(ERP().fn, { body: ehStorys() ? corpo : { ...corpo, empresa: EMPRESA } });
+  const { data, error } = await sb.functions.invoke(ERP().fn, { body: ehStorys() ? corpo : { empresa: EMPRESA, ...corpo } });
   if (error) {
     let msg = error.message;
     try { const d = await error.context.json(); if (d?.erro) msg = d.erro; } catch { /* resposta sem corpo */ }
