@@ -262,7 +262,7 @@
           <div class="painel" id="ccExtratoPainel" hidden>
             <div class="painel-cab">
               <h2 id="ccExtratoTitulo">Extrato</h2>
-              <div class="filtros"><button type="button" id="ccLancarPara">Lançar para ele</button><button type="button" id="ccFecharExtrato" class="voltar">Voltar</button></div>
+              <div class="filtros"><button type="button" id="ccRelatorio" hidden>Relatório em PDF</button><button type="button" id="ccLancarPara">Lançar para ele</button><button type="button" id="ccFecharExtrato" class="voltar">Voltar</button></div>
             </div>
             <div class="totais" id="ccExtratoSaldo"></div>
             <div class="tabela-wrap"><table>
@@ -291,6 +291,22 @@
         </div>
         <aside class="resumo solto">
           <div class="painel"><div class="painel-cab"><h2>Totais</h2></div><div class="totais" id="ccTotais"></div></div>
+          <div class="painel">
+            <div class="painel-cab"><h2>Relatório em PDF</h2></div>
+            <form class="lanc" id="relForm" novalidate>
+              <div class="campo"><label for="relCp">Fornecedor ou freteiro</label><select id="relCp"></select></div>
+              <div class="linha">
+                <div class="campo"><label for="relIni">De</label><input class="campo-data" id="relIni"></div>
+                <div class="campo"><label for="relFim">Até</label><input class="campo-data" id="relFim"></div>
+              </div>
+              <label class="ajuda rel-op"><input type="checkbox" id="relTexto"> Mostrar a observação dos ajustes</label>
+              <div class="acoes-form">
+                <button type="submit" class="btn prim" id="relGerar">Gerar PDF</button>
+                <span class="erro" id="relErro" role="alert"></span>
+              </div>
+              <div class="rel-pronto" id="relPronto" role="status" hidden><b id="relNomeArq"></b><span>Salvo na pasta Downloads. <a id="relAbrir" target="_blank" rel="noopener">Abrir</a></span><small id="relEspera"></small></div>
+            </form>
+          </div>
           <div class="painel">
             <div class="painel-cab"><h2 id="ccFormTitulo">Novo lançamento</h2></div>
             <form class="lanc" id="ccForm" novalidate>

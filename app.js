@@ -974,7 +974,7 @@ function linhasSaldo() {
 const situacao = v => centavos(v) > 0 ? 'deve a você' : centavos(v) < 0 ? 'você deve' : 'zerado';
 const celSaldo = (v, m) => `<td class="v ${centavos(v) < 0 ? 'neg' : ''}">${centavos(v) ? moedaFmt(v, m) : '<span style="color:var(--muted)">—</span>'}</td>`;
 
-function renderContas() { renderCCForm(); renderSaldos(); renderExtrato(); }
+function renderContas() { renderCCForm(); renderSaldos(); renderExtrato(); renderRelatorio(); }
 
 function renderSaldos() {
   const todas = linhasSaldo();
@@ -1224,6 +1224,230 @@ $('ccNovoForm').addEventListener('submit', async e => {
     st.contrapartes.push(novo); st.contrapartes.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     $('ccNovoNome').value = ''; toast(`${novo.nome} cadastrado como ${tipo}.`); renderContas();
   } catch (err) { $('ccNovoErro').textContent = msgErro(err); }
+});
+
+// ---------- Relatório em PDF para fornecedor/freteiro ----------
+// Mesmo modelo para todos (o "resumo no topo", escolhido pelo usuário), com as cores e a logo da loja aberta.
+// Saldo anterior + entradas + notas/pedidos + acertos = saldo final, separado em R$ e US$, com a mesma regra da view `saldos`.
+const REL_MARCAS = {
+  storys: { nome: "Story's", logo: 'img/logo-storys.png', faixa: [20, 48, 28], faixaSub: [190, 220, 195], cab: [31, 125, 58], cabTxt: [255, 255, 255], titulo: [31, 125, 58], claro: [240, 246, 239], pe: [221, 235, 219], final: [31, 125, 58], finalTxt: [255, 255, 255], txt: [20, 48, 28], apagado: [98, 113, 103], fundoLogo: [255, 255, 255] },
+  zen: { nome: 'Zen', logo: 'img/logo-zen.webp', faixa: [35, 47, 43], faixaSub: [212, 190, 140], cab: [35, 47, 43], cabTxt: [236, 217, 160], titulo: [134, 100, 28], claro: [250, 246, 235], pe: [240, 230, 204], final: [35, 47, 43], finalTxt: [236, 217, 160], txt: [35, 40, 36], apagado: [112, 106, 90], fundoLogo: null, borda: '#c9a14a' },
+};
+const relTemRelatorio = cp => cp && cp.tipo !== 'cliente';
+// nome todo em maiúscula ou minúscula vira "Nome de Pessoa"
+function relNome(s) {
+  s = String(s || '').trim().replace(/\s+/g, ' ');
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  return s.toLowerCase().replace(/(^|[\s(/-])(\p{L}+)/gu, (t, a, p, i) => i && /^(d[aeo]s?|e)$/.test(p) ? t : a + p[0].toUpperCase() + p.slice(1));
+}
+// separa os lançamentos do período; o que veio antes vira "saldo anterior"
+function relMontar(cp, lancs, notas, ini, fim, comTexto) {
+  const r = { cp, ini, fim, freteiro: cp.tipo === 'freteiro', ent: [], notas: [], outros: [], t: {}, esperando: 0, depois: false };
+  const zero = () => ({ BRL: 0, USD: 0 }), ant = zero(), porNota = new Map();
+  for (const l of lancs) {
+    if (l.cancelado) continue;
+    const e = efeitoPara(l, cp.id), d = { BRL: centavos(e.BRL), USD: centavos(e.USD) };
+    if (!d.BRL && !d.USD) continue;
+    if (l.data > fim) { r.depois = true; continue; }
+    if (!contaNoSaldo(l)) { r.esperando++; continue; }
+    if (l.data < ini) { ant.BRL += d.BRL; ant.USD += d.USD; continue; }
+    const m = d.BRL ? 'BRL' : 'USD', nota = l.nota_id && notas.get(l.nota_id);
+    const pix = (l.tipo === 'venda' && contaPor(l.conta_id)?.tipo === 'terceiro') || ['intermediacao', 'pagamento_enviado', 'transferencia_credito'].includes(l.tipo);
+    if (pix && d[m] > 0) {
+      const nome = l.tipo === 'transferencia_credito' ? `Crédito vindo de ${cpPor(l.contraparte_id)?.nome || 'outro fornecedor'}` : relNome(l.descricao) || contaPor(l.conta_id)?.nome || 'Pagamento';
+      r.ent.push({ data: l.data, nome, v: d[m], m });
+    } else if (nota && (l.tipo === 'nota_compra' || l.tipo === 'comissao_frete')) {
+      let x = porNota.get(l.nota_id);
+      if (!x) porNota.set(l.nota_id, x = { ...nota, datas: new Set(), com: 0, pago: zero() });
+      if (l.tipo === 'comissao_frete') { x.com += d.BRL; x.datas.add(l.data); } else { x.pago.BRL += d.BRL; x.pago.USD += d.USD; x.compra = x.compra || l.data; }
+    } else if (!r.freteiro && ['pedido_fornecedor', 'mercadoria_recebida'].includes(l.tipo)) {
+      r.notas.push({ descricao: l.descricao || nomeTipo(l), numero: l.numero_pedido, compra: l.data, datas: new Set(), com: 0, pago: d, avulso: true });
+    } else {
+      let desc = { mercadoria_faltante: 'Peças que faltaram', mercadoria_chegou: 'Peças que chegaram depois', fechamento_cambio: 'Conversão de dólar', cambio_divida: 'Conversão de dólar', transferencia_credito: 'Crédito passado para outro', ajuste_a_favor: 'Ajuste', ajuste_contra: 'Ajuste', venda: 'Compra na loja' }[l.tipo] || nomeTipo(l);
+      if (ehLancCambio(l)) desc += ` a R$ ${Number(l.cotacao).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+      if (nota) desc += ` (nota ${nota.id})`;
+      else if (comTexto && l.descricao) desc += `: ${l.descricao}`;
+      const igual = nota && r.outros.find(o => o.data === l.data && o.desc === desc);   // uma linha por nota e dia, não por peça
+      if (igual) { igual.BRL += d.BRL; igual.USD += d.USD; } else r.outros.push({ data: l.data, desc, ...d });
+    }
+  }
+  r.notas = [...porNota.values(), ...r.notas].map(n => ({ ...n, datas: [...n.datas].sort() })).sort((a, b) => (a.datas[0] || a.compra).localeCompare(b.datas[0] || b.compra) || (a.id || 0) - (b.id || 0));
+  for (const m of ['BRL', 'USD']) {
+    const soma = (a, f) => a.reduce((t, x) => t + f(x), 0);
+    const x = { ant: ant[m], ent: soma(r.ent, e => e.m === m ? e.v : 0), notas: soma(r.notas, n => n.pago[m] + (m === 'BRL' ? n.com : 0)), outros: soma(r.outros, o => o[m]) };
+    r.t[m] = { ...x, fim: x.ant + x.ent + x.notas + x.outros };
+  }
+  r.moedas = ['BRL', 'USD'].filter(m => Object.values(r.t[m]).some(Boolean));
+  if (!r.moedas.length) r.moedas = ['BRL'];
+  return r;
+}
+// a logo vira PNG no tamanho do papel (o PDF não aceita webp)
+function relLogo(src, borda) {
+  return new Promise((ok, falha) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 320 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d');
+      if (borda) { g.beginPath(); g.roundRect(3, 3, c.width - 6, c.height - 6, 26); g.save(); g.clip(); }   // logo de fundo escuro: cantos redondos e fio dourado
+      g.drawImage(img, 0, 0, c.width, c.height);
+      if (borda) { g.restore(); g.lineWidth = 5; g.strokeStyle = borda; g.stroke(); }
+      ok({ url: c.toDataURL('image/png'), prop: c.height / c.width });
+    };
+    img.onerror = () => falha(new Error('Não consegui abrir a logo.')); img.src = src;
+  });
+}
+function relPdf(r, marca, logo) {
+  const d = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true }), W = 210, M = 14, C = REL_MARCAS[marca];
+  // a fonte do PDF não tem todos os símbolos: troca traços e tira o que ela não desenha (emoji)
+  const limpo = s => String(s ?? '').replace(/[–—−]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[^\x20-\x7e\xa0-\xff]/g, '').trim();
+  const T = (s, x, y, o = {}) => { d.setFont('helvetica', o.b ? 'bold' : 'normal'); d.setFontSize(o.t || 9); d.setTextColor(...(o.c || C.txt)); d.text(limpo(s), x, y, { align: o.a || 'left' }); };
+  const caixa = (x, y, w, h, cor, raio = 1.5) => { d.setFillColor(...cor); d.roundedRect(x, y, w, h, raio, raio, 'F'); };
+  const val = (v, m) => (m === 'USD' ? 'US$ ' : 'R$ ') + (Math.abs(v) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const comSinal = (v, m, mais = true) => !v ? (mais ? '-' : val(0, m)) : (v < 0 ? '- ' : mais ? '+ ' : '') + val(v, m);
+  const periodo = `${dataBR(r.ini)} a ${dataBR(r.fim)}`, nome = limpo(r.cp.nome);
+
+  d.setFillColor(...C.faixa); d.rect(0, 0, W, 34, 'F');
+  if (C.fundoLogo) caixa(M, 7, 21, 20, C.fundoLogo, 2);
+  const lado = C.fundoLogo ? 18 : 26, xl = C.fundoLogo ? M + 1.5 : M, xt = C.fundoLogo ? M + 27 : M + 32;
+  d.addImage(logo.url, 'PNG', xl, 17 - lado * logo.prop / 2, lado, lado * logo.prop, 'logo', 'FAST');
+  T(nome, xt, 17, { t: nome.length > 24 ? 14 : 20, b: 1, c: [255, 255, 255] });
+  T({ freteiro: 'Relatório do freteiro', fornecedor: 'Relatório do fornecedor' }[r.cp.tipo] || 'Relatório de conta', xt, 24, { t: 10, c: C.faixaSub });
+  T('Período', W - M, 14, { t: 8.5, c: C.faixaSub, a: 'right' }); T(periodo, W - M, 20.5, { t: 12, b: 1, c: [255, 255, 255], a: 'right' });
+
+  // quadros do topo
+  const pagouNota = r.notas.some(n => n.pago.BRL || n.pago.USD);
+  const quadros = [['Saldo anterior', 'ant'], ['Entradas', 'ent'], [!r.freteiro ? 'Pedidos' : pagouNota ? 'Notas e comissões' : 'Comissões', 'notas']];
+  if (r.outros.length) quadros.push(['Acertos', 'outros']);
+  quadros.push(['Saldo final', 'fim']);
+  const vao = 3, lq = (W - 2 * M - vao * (quadros.length - 1)) / quadros.length, aq = 10 + r.moedas.length * 6.5;
+  quadros.forEach(([rotulo, k], i) => {
+    const x = M + i * (lq + vao), ult = k === 'fim', cor = ult ? C.finalTxt : C.txt;
+    caixa(x, 41, lq, aq, ult ? C.final : C.claro);
+    T(rotulo, x + 3, 46.5, { t: 8, c: ult ? C.finalTxt : C.apagado });
+    r.moedas.forEach((m, j) => {
+      const s = comSinal(r.t[m][k], m, !['ant', 'fim'].includes(k)); let t = 10;
+      d.setFont('helvetica', 'bold'); d.setFontSize(t); while (t > 7 && d.getTextWidth(s) > lq - 5) d.setFontSize(t -= .5);
+      T(s, x + 3, 53 + j * 6.5, { t, b: 1, c: cor });
+    });
+  });
+  let y = 41 + aq + 11;
+
+  const cabe = h => { if (y + h > 280) { d.addPage(); y = 20; } };
+  const secao = (t, h = 26) => { cabe(h); T(t, M, y, { t: 12.5, b: 1, c: C.titulo }); y += 2.5; };
+  const tabela = (head, body, foot, cols) => {
+    d.autoTable({
+      startY: y, margin: { left: M, right: M, top: 16, bottom: 17 }, theme: 'plain', showFoot: 'lastPage', rowPageBreak: 'avoid', columnStyles: cols,
+      head: [head], body: body.map(l => l.map(limpo)), foot,
+      styles: { font: 'helvetica', fontSize: 9, textColor: C.txt, cellPadding: { top: 1.3, bottom: 1.3, left: 2.5, right: 2.5 } },
+      headStyles: { fillColor: C.cab, textColor: C.cabTxt, fontStyle: 'bold', fontSize: 8.5 },
+      alternateRowStyles: { fillColor: C.claro }, footStyles: { fontStyle: 'bold', fillColor: C.pe, textColor: C.txt },
+      didParseCell: h => { if (h.section !== 'body' && cols[h.column.index]?.halign) h.cell.styles.halign = cols[h.column.index].halign; },
+    });
+    y = d.lastAutoTable.finalY + 10;
+  };
+  const dir = w => ({ halign: 'right', cellWidth: w }), alturaTab = n => 14 + Math.min(n, 8) * 6;
+  const vazio = t => { T(t, M, y + 4, { c: C.apagado }); y += 14; };
+
+  secao('Entradas');
+  if (!r.ent.length) vazio('Nenhuma entrada no período.');
+  else tabela(['Data', 'Nome no Pix', 'Valor'], r.ent.map(x => [dataBR(x.data), x.nome, val(x.v, x.m)]),
+    r.moedas.filter(m => r.t[m].ent).map((m, i) => ['', i ? '' : `Total (${r.ent.length} entrada${r.ent.length > 1 ? 's' : ''})`, val(r.t[m].ent, m)]), { 0: { cellWidth: 28 }, 2: dir(36) });
+
+  secao(r.freteiro ? 'Notas e comissões' : 'Pedidos', alturaTab(r.notas.length));
+  const curta = s => dataBR(s).slice(0, 5), titulo = n => [n.id || n.numero, n.descricao].filter(Boolean).join(' - ');
+  const cambio = n => n.avulso || n.moeda === 'BRL' ? '-' : Number(n.cambio).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (!r.notas.length) vazio(r.freteiro ? 'Nenhuma nota no período.' : 'Nenhum pedido no período.');
+  else if (r.freteiro) {
+    const reais = n => n.moeda === 'BRL' ? n.total : Math.round(n.total * Number(n.cambio)), usd = r.notas.filter(n => n.moeda !== 'BRL');
+    // nota que ele mesmo pagou, mas lançada antes do início: já está no saldo anterior
+    const antes = n => n.freteiro_id === n.fornecedor_id && !n.pago.BRL && !n.pago.USD;
+    tabela(['Chegada', 'Nota', 'Valor da nota', 'Dólar', 'Valor em R$', 'Comissão'],
+      r.notas.map(n => [!n.datas.length ? 'a caminho' : n.datas.length > 1 ? `${curta(n.datas[0])} a ${curta(n.datas.at(-1))}` : curta(n.datas[0]), titulo(n) + (antes(n) ? ' *' : ''), val(n.total, n.moeda), cambio(n), val(reais(n), 'BRL'), n.com ? val(n.com, 'BRL') : '-']),
+      [['', 'Total', usd.length ? val(usd.reduce((t, n) => t + n.total, 0), 'USD') : '', '', val(r.notas.reduce((t, n) => t + reais(n), 0), 'BRL'), val(r.notas.reduce((t, n) => t + n.com, 0), 'BRL')]],
+      { 0: { cellWidth: 27 }, 2: dir(30), 3: dir(15), 4: dir(32), 5: dir(29) });
+    const obs = [];
+    if (r.notas.some(antes)) obs.push('* Nota lançada antes deste período: o valor dela já está no saldo anterior.');
+    if (r.notas.some(n => n.freteiro_id !== n.fornecedor_id)) obs.push(pagouNota || r.notas.some(antes) ? 'Notas pagas a outro fornecedor: no saldo entra só a comissão.' : 'O valor das notas é informativo: no saldo entram as comissões.');
+    if (obs.length) { y -= 6; obs.forEach(o => { T(o, M, y, { t: 8, c: C.apagado }); y += 4; }); y += 7; }
+  } else {
+    const v = n => ['BRL', 'USD'].filter(m => n.pago[m]).map(m => val(n.pago[m], m)).join(' / ');
+    tabela(['Data', 'Pedido', 'Dólar', 'Valor do pedido'], r.notas.map(n => [dataBR(n.compra), titulo(n), cambio(n), v(n)]),
+      r.moedas.filter(m => r.t[m].notas).map((m, i) => ['', i ? '' : 'Total', '', val(r.t[m].notas, m)]), { 0: { cellWidth: 28 }, 2: dir(20), 3: dir(40) });
+  }
+  if (r.outros.length) {
+    secao('Acertos', alturaTab(r.outros.length));
+    tabela(['Data', 'Descrição', ...r.moedas.map(m => m === 'BRL' ? 'Reais' : 'Dólar')], r.outros.map(o => [dataBR(o.data), o.desc, ...r.moedas.map(m => comSinal(o[m], m))]), undefined, { 0: { cellWidth: 28 }, 2: dir(36), 3: dir(36) });
+  }
+  const linhas = r.moedas.filter(m => r.t[m].fim), alt = 8 + Math.max(1, linhas.length) * 11; y -= 3; cabe(alt - 4);
+  caixa(M, y, W - 2 * M, alt, C.faixa, 2);
+  if (!linhas.length) T('Conta zerada', M + 6, y + 11, { t: 12, c: [255, 255, 255] });
+  linhas.forEach((m, i) => {
+    const v = r.t[m].fim, yy = y + 11 + i * 11;
+    T(v < 0 ? `${C.nome} deve a ${nome}` : `Saldo a favor da ${C.nome}`, M + 6, yy, { t: 12, c: [255, 255, 255] });
+    T(val(v, m), W - M - 6, yy + .3, { t: 17, b: 1, c: marca === 'zen' ? C.finalTxt : [255, 255, 255], a: 'right' });
+  });
+  const pags = d.getNumberOfPages();
+  for (let i = 1; i <= pags; i++) { d.setPage(i); T(`${nome}  |  ${periodo}`, M, 290, { t: 7.5, c: C.apagado }); T(`Página ${i} de ${pags}`, W - M, 290, { t: 7.5, c: C.apagado, a: 'right' }); }
+  d.setProperties({ title: `${nome} - ${periodo}` });
+  return d;
+}
+const relArquivo = r => `${r.cp.nome.replace(/[\\/:*?"<>|]+/g, '-').trim()} ${dataBR(r.ini).replace(/\//g, '-')} a ${dataBR(r.fim).replace(/\//g, '-')}.pdf`;
+async function relDados(cp, ini, fim, comTexto) {
+  const lancs = [];
+  for (let de = 0; ; de += 1000) {   // o servidor devolve no máximo 1000 por vez
+    const p = await q(sb.from('lancamentos').select('*').in('empresa_id', empresasSaldo()).or(`contraparte_id.eq.${cp.id},contraparte_destino_id.eq.${cp.id}`).order('data').order('id').range(de, de + 999));
+    lancs.push(...p); if (p.length < 1000) break;
+  }
+  const ids = [...new Set(lancs.map(l => l.nota_id).filter(Boolean))], notas = new Map();
+  if (ids.length) {
+    const [ns, vs] = await Promise.all([
+      q(sb.from('notas_entrada').select('id,descricao,cambio,moeda,freteiro_id,fornecedor_id').in('id', ids)),
+      q(sb.from('lancamentos').select('nota_id,valor').eq('tipo', 'nota_compra').eq('cancelado', false).in('nota_id', ids)),
+    ]);
+    ns.forEach(n => notas.set(n.id, { ...n, total: vs.filter(v => v.nota_id === n.id).reduce((t, v) => t + centavos(v.valor), 0) }));
+  }
+  const r = relMontar(cp, lancs, notas, ini, fim, comTexto);
+  // sem nada depois da data final, o saldo do relatório tem de ser igual ao da tela
+  if (!r.depois) {
+    const s = await q(sb.from('saldos').select('moeda,saldo').in('empresa_id', empresasSaldo()).eq('contraparte_id', cp.id));
+    for (const m of ['BRL', 'USD']) if (centavos(somaSaldo(s.filter(x => x.moeda === m))) !== r.t[m].fim) throw new Error('O saldo do relatório não bateu com o da tela, então não gerei o PDF. Atualize a página e tente de novo.');
+  }
+  return r;
+}
+function renderRelatorio() {
+  const sel = $('relCp'), antes = sel.value, grupos = [['freteiro', 'Freteiros'], ['fornecedor', 'Fornecedores'], ['', 'Outros']];
+  const doGrupo = g => st.contrapartes.filter(c => relTemRelatorio(c) && (g ? c.tipo === g : !['freteiro', 'fornecedor'].includes(c.tipo)));
+  sel.innerHTML = '<option value="">Escolha um nome</option>' + grupos.map(([g, t]) => { const l = doGrupo(g); return l.length ? `<optgroup label="${t}">${l.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</optgroup>` : ''; }).join('');
+  sel.value = antes; if (sel.selectedIndex < 0) sel.value = '';
+  if (!$('relFim').value) { porData('relFim', hojeISO()); porData('relIni', hojeISO().slice(0, 8) + '01'); }
+  $('ccRelatorio').hidden = !relTemRelatorio(cpPor(st.cpSel));
+}
+$('ccRelatorio').addEventListener('click', () => {
+  $('relCp').value = st.cpSel; $('relErro').textContent = ''; $('relPronto').hidden = true;
+  $('relForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('relIni').focus({ preventScroll: true });
+});
+$('relForm').addEventListener('input', () => { $('relPronto').hidden = true; $('relErro').textContent = ''; });
+$('relForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const erro = m => { $('relErro').textContent = m; }, cp = cpPor(+$('relCp').value), ini = lerData('relIni'), fim = lerData('relFim');
+  erro(''); $('relPronto').hidden = true;
+  if (!cp) return erro('Escolha o fornecedor ou freteiro.');
+  if (!ini || !fim) return erro('Preencha as duas datas (dd/mm/aaaa).');
+  if (ini > fim) return erro('A data de início é depois da data final.');
+  const marca = ehZen() ? 'zen' : 'storys', bt = $('relGerar'); bt.disabled = true; bt.textContent = 'Gerando...';
+  try {
+    const [r, logo] = await Promise.all([relDados(cp, ini, fim, $('relTexto').checked), relLogo(REL_MARCAS[marca].logo, REL_MARCAS[marca].borda), cmpScript('jspdf').then(() => cmpScript('autotable'))]);
+    if (!r.ent.length && !r.notas.length && !r.outros.length && !r.t.BRL.fim && !r.t.USD.fim) throw new Error(`${cp.nome} não tem movimento nem saldo até ${dataBR(fim)}.`);
+    const nome = relArquivo(r), url = URL.createObjectURL(relPdf(r, marca, logo).output('blob'));
+    if (renderRelatorio.url) URL.revokeObjectURL(renderRelatorio.url);
+    renderRelatorio.url = url;
+    const a = document.createElement('a'); a.href = url; a.download = nome; document.body.append(a); a.click(); a.remove();
+    $('relAbrir').href = url; $('relNomeArq').textContent = nome;
+    $('relEspera').textContent = r.esperando ? `${r.esperando} lançamento(s) até ${dataBR(fim)} ainda sem o seu OK ficaram de fora.` : '';
+    $('relPronto').hidden = false;
+  } catch (err) { erro(msgErro(err)); }
+  bt.disabled = false; bt.textContent = 'Gerar PDF';
 });
 
 // =====================================================================
@@ -2172,14 +2396,17 @@ $('cmpTiles').addEventListener('click', e => { const b = e.target.closest('[data
 const CMP_SCRIPTS = {
   pdf: ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e', () => window.pdfjsLib],
   xlsx: ['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT', () => window.XLSX],
+  // relatório em PDF das contas: jspdf primeiro, depois as tabelas
+  jspdf: ['https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js', 'sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3', () => window.jspdf],
+  autotable: ['https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js', 'sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3', () => window.jspdf?.jsPDF.API.autoTable],
 };
-// baixado só quando a pessoa manda um PDF ou planilha; o integrity recusa arquivo diferente do testado
+// baixado só na hora de usar (PDF, planilha, relatório); o integrity recusa arquivo diferente do testado
 function cmpScript(qual) {
   const [src, integrity, pronto] = CMP_SCRIPTS[qual];
   if (pronto()) return Promise.resolve();
   return new Promise((ok, falha) => {
     const s = document.createElement('script'); s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
-    s.onload = ok; s.onerror = () => { s.remove(); falha(new Error(`Não consegui baixar o leitor de ${qual === 'pdf' ? 'PDF' : 'planilha'}. Confira a internet.`)); };
+    s.onload = ok; s.onerror = () => { s.remove(); falha(new Error(`Não consegui baixar o ${{ pdf: 'leitor de PDF', xlsx: 'leitor de planilha' }[qual] || 'gerador de PDF'}. Confira a internet.`)); };
     document.head.append(s);
   });
 }
