@@ -959,7 +959,14 @@ const comPeriodo = p => {
   return { ini: `${st.uniMes}-01`, fim: `${st.uniMes}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` };
 };
 const lerComVend = () => q(sb.from('comissao_vendedores').select('*').eq('empresa_id', EMPRESA).order('nome')).then(r => { st.comVend = r; });
-let comVez = 0, comRodando = null;
+let comVez = 0, comRodando = null, comFila = Promise.resolve();
+// Uma leitura do Bling por vez: a próxima só sai quando a anterior volta (o Bling aceita umas 3 consultas por segundo).
+// Se o admin já trocou de semana ou mês enquanto esperava, a chamada velha nem sai (devolve null).
+function comPedir(vez, corpo) {
+  const p = comFila.then(() => vez === comVez ? chamarBling(corpo) : null);
+  comFila = p.catch(() => {});
+  return p;
+}
 async function comCarregar(forcar) {
   const alvo = JSON.stringify([comPeriodo('semana'), comPeriodo('mes')]);
   if (!forcar && comRodando === alvo) return;
@@ -970,12 +977,23 @@ async function comCarregar(forcar) {
     if (!forcar && st.com[p]?.ini === ini && st.com[p].dados) continue;
     st.com[p] = { ini, lendo: 'Lendo vendas do Bling…' }; mostra();
     try {
-      for (let antes = Infinity; ;) {
-        const r = await chamarBling({ acao: 'comissoes', ini, fim });
-        if (vez !== comVez) return;
-        if (r.ok) { await lerComVend(); if (vez !== comVez) return; st.com[p] = { ini, dados: r.vendedores }; break; }
+      let onde = '';
+      for (let antes = Infinity, calmas = 0, voltas = 0; ; voltas++) {
+        const r = await comPedir(vez, { acao: 'comissoes', ini, fim, continua: voltas > 0 });
+        if (!r || vez !== comVez) return;
+        if (r.calma) {   // Bling cheio: o que já foi lido está guardado; espera e continua
+          if (r.total) onde = ` Lidas ${r.total - r.faltam} de ${r.total}.`;
+          if (++calmas > 20) throw new Error('O Bling está recusando as consultas. Clique em Atualizar daqui a alguns minutos.');
+          st.com[p] = { ini, lendo: `O Bling pediu para esperar um pouco. Continuo sozinho em alguns segundos.${onde}` }; mostra();
+          await new Promise(ok => setTimeout(ok, 10000));
+          if (vez !== comVez) return;
+          if (st.view !== 'comissoes') { comRodando = null; return; }
+          continue;
+        }
+        calmas = 0;
+        if (r.ok) { await lerComVend(); if (vez !== comVez) return; st.com[p] = { ini, dados: r.vendedores, aviso: r.aviso }; break; }
         if (r.faltam >= antes) throw new Error('A leitura do Bling não avançou. Clique em Atualizar daqui a alguns minutos.');
-        antes = r.faltam; st.com[p] = { ini, lendo: `Lendo vendas do Bling: ${r.total - r.faltam} de ${r.total}. Só demora na primeira vez.` }; mostra();
+        antes = r.faltam; onde = ` Lidas ${r.total - r.faltam} de ${r.total}.`; st.com[p] = { ini, lendo: `Lendo vendas do Bling: ${r.total - r.faltam} de ${r.total}. Só demora na primeira vez.` }; mostra();
         if (st.view !== 'comissoes') { comRodando = null; return; }   // saiu da pasta: continua quando voltar
       }
     } catch (e) { if (vez !== comVez) return; st.com[p] = { ini, erro: msgErro(e) }; }
@@ -1017,6 +1035,7 @@ function renderComissoes() {
         : `<tr><td><b>${esc(g.pessoa)}</b> <span class="com-pct">· ${g.ls[0].regra}</span></td>${cel(g.ls)}</tr>`).join('')
         + `<tr><td><b>Total a pagar</b></td>${cel(ls).replace(/<td class="v">/g, '<td class="v" style="font-weight:700">')}</tr>`);
   };
+  if (!$('comVendErro').textContent || $('comVendErro').dataset.auto) { const a = c.mes?.aviso || c.semana?.aviso || ''; $('comVendErro').textContent = a; $('comVendErro').dataset.auto = a ? '1' : ''; }
   $('comSemLinhas').innerHTML = tabela('semana', 'semanal', ['comissao', 'vendas', 'vendido']);
   $('comMesLinhas').innerHTML = tabela('mes', 'mensal', ['comissao', 'celulares', 'tablets', 'vendido']);
   renderComUni();
@@ -1045,7 +1064,7 @@ $('comVendLinhas').addEventListener('change', async e => {
   // porcentagem e valor por aparelho não valem juntos: preencher um limpa o outro
   const v = st.comVend.find(x => x.id === id), dados = vc ? { percentual: txt ? Number(txt) : null, ...(txt && { por_aparelho: null }) }
     : vf ? { por_aparelho: txt ? Number(txt) : null, ...(txt && { percentual: null }) } : vp ? { pessoa: e.target.value.trim() || v.nome } : { periodo: e.target.value };
-  $('comVendErro').textContent = '';
+  $('comVendErro').textContent = ''; $('comVendErro').dataset.auto = '';
   try { await q(sb.from('comissao_vendedores').update(dados).eq('id', id)); Object.assign(v, dados); toast(`${v.nome}: salvo.`); }
   catch (err) { $('comVendErro').textContent = msgErro(err); }
   e.target.blur(); renderComissoes();
