@@ -238,14 +238,15 @@ async function carregarCadastros() {
   // todas as formas (as desativadas também, para os lançamentos antigos mostrarem o nome);
   // nas listas de escolha só entram as ativas
   // tudo junto (em paralelo): cada consulta em fila custava uma ida e volta ao servidor
-  const [contas, cps, tipos, prods, comUni] = await Promise.all([
+  const [contas, cps, tipos, prods, comUni, comInicio] = await Promise.all([
     q(sb.from('contas').select('*').in('empresa_id', empresasSaldo()).order('ordem').order('id')),
     q(sb.from('contrapartes').select('id,nome,tipo').eq('ativo', true).order('nome')),
     q(sb.from('tipos_lancamento').select('codigo,descricao')),
     q(sb.from('produtos').select('id,nome').eq('empresa_id', EMPRESA).eq('codigo', 'UNITV')),
     q(sb.from('comissao_unitv').select('*').eq('empresa_id', EMPRESA).order('desde')).catch(() => []),
+    q(sb.from('comissao_unitv_inicio').select('*').eq('empresa_id', EMPRESA)),
   ]);
-  st.comUni = comUni;
+  st.comUni = comUni; st.comInicio = comInicio;
   // st.contas = formas da loja aberta (caixa); st.contasGrupo = também as da outra loja da Zen (nomes no extrato)
   st.contasGrupo = contas; st.contas = contas.filter(c => c.empresa_id === EMPRESA); st.contrapartes = cps;
   st.tipos = Object.fromEntries(tipos.map(t => [t.codigo, t.descricao]));
@@ -290,12 +291,14 @@ async function carregar() {
     t.push(q(sb.from('unitv_vendas').select('*').eq('empresa_id', EMPRESA).eq('data', st.dia).order('criado_em', { ascending: false }))
       .then(r => { st.uni = r; }));
     t.push(q(sb.from('unitv_estoque').select('*').eq('empresa_id', EMPRESA)).then(est => { st.estoqueUni = est[0] || null; }));
-    if (ehAdmin()) {
+  }
+  if (st.view === 'comissoes' && ehAdmin()) {
       const [a, m] = st.uniMes.split('-').map(Number);
       const ini = `${st.uniMes}-01`, fim = m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, '0')}-01`;
       t.push(q(sb.from('unitv_vendas').select('data,quantidade,valor,faixa_comissao')
         .eq('empresa_id', EMPRESA).eq('cancelado', false).gte('data', ini).lt('data', fim)).then(r => { st.comissao = r; }));
-    } else st.comissao = [];
+    t.push(lerComVend());
+    comCarregar();   // sem esperar: a leitura no Bling demora e mostra o andamento na tela
   }
   if (st.view === 'contas' && ehAdmin()) {
     t.push(q(sb.from('saldos').select('*').in('empresa_id', empresasSaldo())).then(r => { st.saldos = r; }));
@@ -399,15 +402,16 @@ function renderNav() {
   document.querySelectorAll('.adm').forEach(el => el.hidden = !adm);
   if (!adm && !['caixa', 'envios', 'unitv'].includes(st.view)) st.view = 'caixa';
   // Envios do Guga, UniTv e Bling só existem na Story's
-  if (!ehStorys() && st.view === 'unitv') st.view = 'caixa';
+  if (!ehStorys() && ['unitv', 'comissoes'].includes(st.view)) st.view = 'caixa';
   document.querySelectorAll('.pasta[data-view="unitv"]').forEach(b => b.hidden = !ehStorys());
+  document.querySelectorAll('.pasta[data-view="comissoes"]').forEach(b => b.hidden = !adm || !ehStorys());
   $('blingConexaoPainel').hidden = !ehStorys();
   document.querySelectorAll('.pasta[data-view]').forEach(b => b.setAttribute('aria-current', b.dataset.view === st.view));
-  ['caixa', 'envios', 'unitv', 'historico', 'contas', 'pedidos', 'formas', 'compras'].forEach(v => $('v-' + v).hidden = st.view !== v);
+  ['caixa', 'envios', 'unitv', 'historico', 'contas', 'pedidos', 'formas', 'compras', 'comissoes'].forEach(v => $('v-' + v).hidden = st.view !== v);
   $('v-outro').hidden = !PLACEHOLDERS[st.view];
   const comData = ['caixa', 'envios', 'unitv'].includes(st.view);
   $('dataNav').hidden = !comData; $('status').hidden = !comData;
-  const nomes = { caixa: `Caixa ${LOJAS[EMPRESA] || ''}`, envios: 'Envios do Guga', unitv: 'Vendas UniTv', historico: 'Histórico', contas: 'Contas e saldos', compras: ehZen() ? 'Compras Zen (Banca + Loja)' : 'Compras Story\'s', pedidos: 'Pedidos de compra', formas: 'Formas de pagamento' };
+  const nomes = { caixa: `Caixa ${LOJAS[EMPRESA] || ''}`, envios: 'Envios do Guga', unitv: 'Vendas UniTv', historico: 'Histórico', contas: 'Contas e saldos', comissoes: 'Comissões', compras: ehZen() ? 'Compras Zen (Banca + Loja)' : 'Compras Story\'s', pedidos: 'Pedidos de compra', formas: 'Formas de pagamento' };
   $('titulo').textContent = nomes[st.view];
   if (PLACEHOLDERS[st.view]) $('placeholder').innerHTML = `<h2>${PLACEHOLDERS[st.view][0]}</h2><p>${PLACEHOLDERS[st.view][1]}</p>`;
   if (document.activeElement !== $('dia')) porData('dia', st.dia);
@@ -445,6 +449,7 @@ function render() {
   if (st.view === 'pedidos') renderPedidos();
   if (st.view === 'formas') renderFormas();
   if (st.view === 'compras') renderCompras();
+  if (st.view === 'comissoes') renderComissoes();
 }
 function limparTudo() { limparForm(); limparEnv(); limparUni(); limparCC(); limparItem(); limparFp(); st.cancelando = null; }
 
@@ -817,19 +822,22 @@ function comPara(data) {
   return r ? { VALOR_POR_CODIGO: Number(r.valor_por_codigo), VALOR_UNITARIO_ESPECIAL: r.valor_unitario_especial == null ? null : Number(r.valor_unitario_especial),
     VALOR_POR_CODIGO_ESPECIAL: r.valor_por_codigo_especial == null ? null : Number(r.valor_por_codigo_especial), desde: r.desde } : COM;
 }
+// Primeiro dia pago do mês (comissao_unitv_inicio, migração 032): venda antes dele não tem comissão. Mês sem data = mês inteiro.
+const comInicioDe = data => (st.comInicio || []).find(x => x.mes.slice(0, 7) === data.slice(0, 7))?.desde;
+const comNaoPaga = (data = hojeISO()) => data < (comInicioDe(data) || '');
 function ehEspecial(qtd, valor, c = COM) {
   return c.VALOR_UNITARIO_ESPECIAL != null && c.VALOR_POR_CODIGO_ESPECIAL != null
     && Math.round(Number(valor) * 100) === Math.round(Number(c.VALOR_UNITARIO_ESPECIAL) * qtd * 100);
 }
 function comissaoVenda(qtd, valor, temFaixa, data) {
-  if (!temFaixa || !(qtd > 0)) return 0;
+  if (!temFaixa || !(qtd > 0) || comNaoPaga(data)) return 0;
   const c = comPara(data);
   return qtd * Number(ehEspecial(qtd, valor, c) ? c.VALOR_POR_CODIGO_ESPECIAL : c.VALOR_POR_CODIGO);
 }
 function limparUni() { ['uniQtd', 'uniValor', 'uniNome'].forEach(id => $(id).value = ''); $('uniErro').textContent = ''; st.uniEditando = null; atualizarUnit(); }
 function atualizarUnit() {
   const qtd = parseInt($('uniQtd').value, 10), v = parseValor($('uniValor').value);
-  if (qtd > 0 && v > 0) { const u = v / qtd, f = faixaDe(u); $('uniUnit').textContent = `${brl(u)} por código · ${f ? `${f.nome.toLowerCase()}, comissão ${brl(comissaoVenda(qtd, v, true, st.dia))}` : 'sem comissão'}`; }
+  if (qtd > 0 && v > 0) { const u = v / qtd, f = faixaDe(u); $('uniUnit').textContent = `${brl(u)} por código · ${f && !comNaoPaga(st.dia) ? `${f.nome.toLowerCase()}, comissão ${brl(comissaoVenda(qtd, v, true, st.dia))}` : 'sem comissão'}`; }
   else $('uniUnit').textContent = '';
 }
 $('uniQtd').addEventListener('input', atualizarUnit);
@@ -846,7 +854,7 @@ function renderUnitv() {
 
   $('uniLinhas').innerHTML = st.uni.length ? st.uni.map(l => {
     const c = contaPor(l.conta_id);
-    const faixa = l.faixa_comissao ? `<span class="pill faixa">${esc(l.faixa_comissao)} · ${brl(comissaoVenda(l.quantidade, l.valor, true, l.data))}</span>` : `<span class="pill semcom">sem comissão</span>`;
+    const faixa = l.faixa_comissao && !comNaoPaga(l.data) ? `<span class="pill faixa">${esc(l.faixa_comissao)} · ${brl(comissaoVenda(l.quantidade, l.valor, true, l.data))}</span>` : `<span class="pill semcom">sem comissão</span>`;
     return `<tr class="${l.cancelado ? 'cancelado' : ''}">
       <td class="desc">${esc(l.descricao || '')}<small>${esc([c && c.nome !== 'UniTv' ? c.nome : '', nomeUsuario(l.criado_por) + ' ' + hora(l.criado_em)].filter(Boolean).join(' · '))}</small></td>
       <td class="v">${l.quantidade}</td><td class="v">${brl(l.valor_unitario)}</td><td class="v">${brl(l.valor)}</td>
@@ -861,10 +869,11 @@ function renderUnitv() {
     <div class="tl sub"><span>Vendidos hoje</span><span class="num">${vivos.reduce((s, l) => s + l.quantidade, 0)}</span></div>
     <div class="tl sub"><span>Vendido hoje (R$)</span><span class="num">${brl(vivos.reduce((s, l) => s + Number(l.valor), 0))}</span></div>`;
 
-  if (ehAdmin()) {
-    $('uniMes').value = st.uniMes;
-    const linhas = st.faixas.map(f => {
-      const vs = st.comissao.filter(x => x.faixa_comissao === f.nome);
+}
+// Comissão da atendente (pasta Comissões, só admin). Devolve o total do mês.
+function comUniLinhas() {
+  return st.faixas.map(f => {
+      const vs = st.comissao.filter(x => x.faixa_comissao === f.nome && !comNaoPaga(x.data));
       const cod = vs.reduce((t, x) => t + x.quantidade, 0);
       const com = vs.reduce((t, x) => t + comissaoVenda(x.quantidade, x.valor, true, x.data), 0);
       // cálculo: códigos agrupados pelo valor pago por código (normal/especial, e valores que mudaram no mês)
@@ -879,14 +888,38 @@ function renderUnitv() {
       const calc = [...grupos.values()].map(g => `${g.n}${g.esp != null ? ` a ${brl(g.esp)}` : ''} × ${brl(g.v)}`).join('<br>') || '—';
       return { f, cod, calc, vendido: vs.reduce((t, x) => t + Number(x.valor), 0), com };
     });
+}
+function renderComUni() {
+    const linhas = comUniLinhas();
+    $('comUniMes').textContent = `paga por mês · ${st.uniMes.split('-').reverse().join('/')}`;
     $('uniComissao').innerHTML = linhas.map(r => `<tr><td>${esc(r.f.nome)}</td><td>acima de ${brl(r.f.unit_acima_de)} até ${brl(r.f.unit_ate)}</td>
         <td class="v">${r.cod}</td><td class="v">${brl(r.vendido)}</td>
         <td>${r.calc}</td>
         <td class="v">${brl(r.com)}</td></tr>`).join('')
       + `<tr><td colspan="5"><b>Total a pagar no mês</b></td><td class="v"><b>${brl(linhas.reduce((t, r) => t + r.com, 0))}</b></td></tr>`;
+    renderInicioCom();
     renderValoresCom();
-  }
 }
+// Primeiro dia pago no mês escolhido (só admin)
+function renderInicioCom() {
+  const mes = st.uniMes, ini = comInicioDe(mes) || `${mes}-01`;
+  if (st.comIniMes !== mes) { st.comIniMes = mes; porData('comIni', ini); $('comIniErro').textContent = ''; }
+  const fora = st.comissao.filter(x => x.faixa_comissao && comNaoPaga(x.data)), cod = fora.reduce((t, x) => t + x.quantidade, 0);
+  $('comIniInfo').textContent = ini.endsWith('-01') ? 'Mês inteiro com comissão.'
+    : `Vendas de 01/${mes.slice(5)} a ${dataBR(maisDias(ini, -1)).slice(0, 5)} ficam sem comissão${cod ? `: ${cod} código(s), ${brl(fora.reduce((t, x) => t + Number(x.valor), 0))} vendidos` : ''}.`;
+}
+$('comIniForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const desde = lerData('comIni'), mes = st.uniMes, erro = t => { $('comIniErro').textContent = t; };
+  if (!desde) return erro('Data inválida.');
+  if (desde.slice(0, 7) !== mes) return erro(`A data precisa ser do mês escolhido (${mes.split('-').reverse().join('/')}).`);
+  try {
+    await q(sb.from('comissao_unitv_inicio').upsert({ empresa_id: EMPRESA, mes: `${mes}-01`, desde }, { onConflict: 'empresa_id,mes' }));
+    st.comInicio = await q(sb.from('comissao_unitv_inicio').select('*').eq('empresa_id', EMPRESA));
+    erro(''); st.comIniMes = null;
+    toast(`Comissão paga a partir de ${dataBR(desde)}.`); render(); atualizarUnit();
+  } catch (err) { erro(msgErro(err)); }
+});
 $('uniContas').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st.uniConta = +b.dataset.c; renderUnitv(); });
 $('uniForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -914,6 +947,109 @@ $('uniLinhas').addEventListener('click', e => acoesLista(e, st.uni, l => {
   atualizarUnit(); render(); $('uniQtd').focus();
 }, renderUnitv));
 $('uniMes').addEventListener('change', e => { if (e.target.value) { st.uniMes = e.target.value; mostrar(); } });
+
+// ---------- pasta Comissões: vendedores do Bling ----------
+// A função do servidor soma vendas e comissões por vendedor (a comissão de cada item é a do Bling); aqui junta por pessoa (comissao_vendedores).
+// Pago por semana (segunda a domingo), menos quem está como 'mensal' (Celular Emerson) e a UniTv.
+const maisDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const segundaDe = iso => maisDias(iso, -((new Date(iso + 'T12:00:00').getDay() + 6) % 7));
+const comPeriodo = p => {
+  if (p === 'semana') { const ini = st.comSem || segundaDe(hojeISO()); return { ini, fim: maisDias(ini, 6) }; }
+  const [a, m] = st.uniMes.split('-').map(Number);
+  return { ini: `${st.uniMes}-01`, fim: `${st.uniMes}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` };
+};
+const lerComVend = () => q(sb.from('comissao_vendedores').select('*').eq('empresa_id', EMPRESA).order('nome')).then(r => { st.comVend = r; });
+let comVez = 0, comRodando = null;
+async function comCarregar(forcar) {
+  const alvo = JSON.stringify([comPeriodo('semana'), comPeriodo('mes')]);
+  if (!forcar && comRodando === alvo) return;
+  const vez = ++comVez; comRodando = alvo; st.com ??= {};
+  const mostra = () => { if (st.view === 'comissoes') renderComissoes(); };
+  for (const p of ['semana', 'mes']) {
+    const { ini, fim } = comPeriodo(p);
+    if (!forcar && st.com[p]?.ini === ini && st.com[p].dados) continue;
+    st.com[p] = { ini, lendo: 'Lendo vendas do Bling…' }; mostra();
+    try {
+      for (let antes = Infinity; ;) {
+        const r = await chamarBling({ acao: 'comissoes', ini, fim });
+        if (vez !== comVez) return;
+        if (r.ok) { await lerComVend(); if (vez !== comVez) return; st.com[p] = { ini, dados: r.vendedores }; break; }
+        if (r.faltam >= antes) throw new Error('A leitura do Bling não avançou. Clique em Atualizar daqui a alguns minutos.');
+        antes = r.faltam; st.com[p] = { ini, lendo: `Lendo vendas do Bling: ${r.total - r.faltam} de ${r.total}. Só demora na primeira vez.` }; mostra();
+        if (st.view !== 'comissoes') { comRodando = null; return; }   // saiu da pasta: continua quando voltar
+      }
+    } catch (e) { if (vez !== comVez) return; st.com[p] = { ini, erro: msgErro(e) }; }
+    mostra();
+  }
+  comRodando = null;
+}
+// linhas de um período já com nome, pessoa e forma de pagamento
+function comLinhas(p) {
+  return (st.com?.[p]?.dados || []).map(d => {
+    const v = (st.comVend || []).find(x => x.id === d.id), nome = v?.nome || (d.id ? `Vendedor ${d.id}` : 'Sem vendedor');
+    const fixo = v?.percentual ?? null, porCel = v?.por_aparelho ?? null;
+    const comissao = porCel !== null ? Math.round((d.celulares + d.tablets) * porCel * 100) / 100 : fixo === null ? d.comissao : Math.round(d.base * fixo) / 100;
+    // valor por aparelho (celular ou tablet), porcentagem fixa do app ou a média do que o Bling calculou
+    const regra = porCel !== null ? `${brl(porCel)} por aparelho` : comPct(fixo ?? (d.base ? Math.round(d.comissao / d.base * 10000) / 100 : 0));
+    return { ...d, comissao, regra, nome, pessoa: v?.pessoa || nome, periodo: v?.periodo || 'semanal' };
+  });
+}
+function comPorPessoa(linhas) {
+  const g = new Map();
+  for (const l of linhas) g.set(l.pessoa, [...(g.get(l.pessoa) || []), l]);
+  return [...g].map(([pessoa, ls]) => ({ pessoa, ls: ls.sort((a, b) => b.comissao - a.comissao), com: comSoma(ls, 'comissao') })).sort((a, b) => b.com - a.com || a.pessoa.localeCompare(b.pessoa));
+}
+const comPct = n => String(Number(n)).replace('.', ',') + '%';
+const comSoma = (ls, c) => Math.round(ls.reduce((t, l) => t + Number(l[c]), 0) * 100) / 100;
+function renderComissoes() {
+  const s = comPeriodo('semana'), c = st.com || {};
+  $('comSemana').textContent = `${dataBR(s.ini)} a ${dataBR(s.fim)}`;
+  $('comSemProx').disabled = s.ini >= segundaDe(hojeISO());
+  if (document.activeElement !== $('uniMes')) $('uniMes').value = st.uniMes;
+  const aviso = (p, n) => c[p]?.dados ? '' : `<tr><td colspan="${n}" class="vazio">${c[p]?.erro ? `<span class="erro">${esc(c[p].erro)}</span>` : esc(c[p]?.lendo || (p === 'mes' ? 'Esperando a semana terminar de carregar…' : 'Lendo vendas do Bling…'))}</td></tr>`;
+  // celulares e tablets só no quadro do mês (é por aparelho que o usuário acompanha o Celular Emerson)
+  const tabela = (p, periodo, cols) => {
+    const ls = comLinhas(p).filter(l => l.periodo === periodo), n = cols.length + 1;
+    const cel = l => cols.map(k => `<td class="v">${['vendido', 'comissao'].includes(k) ? brl(comSoma(l, k)) : comSoma(l, k)}</td>`).join('');
+    return aviso(p, n) || (!ls.length ? `<tr><td colspan="${n}" class="vazio">Nenhuma venda neste período.</td></tr>`
+      : comPorPessoa(ls).map(g => g.ls.length > 1 || g.ls[0].nome !== g.pessoa
+        ? `<tr><td><b>${esc(g.pessoa)}</b></td>${cel(g.ls)}</tr>` + g.ls.map(l => `<tr class="com-sub"><td>${esc(l.nome)} · ${l.regra}</td>${cel([l])}</tr>`).join('')
+        : `<tr><td><b>${esc(g.pessoa)}</b> <span class="com-pct">· ${g.ls[0].regra}</span></td>${cel(g.ls)}</tr>`).join('')
+        + `<tr><td><b>Total a pagar</b></td>${cel(ls).replace(/<td class="v">/g, '<td class="v" style="font-weight:700">')}</tr>`);
+  };
+  $('comSemLinhas').innerHTML = tabela('semana', 'semanal', ['comissao', 'vendas', 'vendido']);
+  $('comMesLinhas').innerHTML = tabela('mes', 'mensal', ['comissao', 'celulares', 'tablets', 'vendido']);
+  renderComUni();
+  const uni = Math.round(comUniLinhas().reduce((t, r) => t + r.com, 0) * 100) / 100;
+  const pes = comPorPessoa(comLinhas('mes')).map(g => ({ pessoa: g.pessoa, sem: comSoma(g.ls.filter(l => l.periodo === 'semanal'), 'comissao'), mes: comSoma(g.ls.filter(l => l.periodo === 'mensal'), 'comissao') }));
+  pes.push({ pessoa: 'UniTv (atendente)', sem: 0, mes: uni });
+  const tot = k => pes.reduce((t, x) => t + x[k], 0);
+  $('comPessoas').innerHTML = aviso('mes', 4) || pes.map(x => `<tr><td>${esc(x.pessoa)}</td><td class="v"><b>${brl(x.sem + x.mes)}</b></td><td class="v">${brl(x.sem)}</td><td class="v">${brl(x.mes)}</td></tr>`).join('')
+    + `<tr><td><b>Total</b></td><td class="v"><b>${brl(tot('sem') + tot('mes'))}</b></td><td class="v"><b>${brl(tot('sem'))}</b></td><td class="v"><b>${brl(tot('mes'))}</b></td></tr>`;
+  if (!$('comVendLinhas').contains(document.activeElement)) $('comVendLinhas').innerHTML = (st.comVend || []).map(v => `<tr><td>${esc(v.nome)}</td>
+      <td><input data-vp="${v.id}" value="${esc(v.pessoa)}" aria-label="Somar ${esc(v.nome)} em" autocomplete="off"></td>
+      <td><select data-vq="${v.id}" aria-label="Pagamento de ${esc(v.nome)}"><option value="semanal">Por semana</option><option value="mensal"${v.periodo === 'mensal' ? ' selected' : ''}>Por mês</option></select></td>
+      <td><input data-vc="${v.id}" value="${v.percentual == null ? '' : String(Number(v.percentual)).replace('.', ',')}" placeholder="${v.por_aparelho == null ? 'do Bling' : '—'}" inputmode="decimal" style="width:90px" aria-label="Porcentagem de ${esc(v.nome)}" autocomplete="off"></td>
+      <td><input data-vf="${v.id}" value="${v.por_aparelho == null ? '' : String(Number(v.por_aparelho)).replace('.', ',')}" placeholder="—" inputmode="decimal" style="width:90px" aria-label="R$ por aparelho de ${esc(v.nome)}" autocomplete="off"></td></tr>`).join('')
+    || '<tr><td colspan="5" class="vazio">Os vendedores aparecem depois da primeira leitura do Bling.</td></tr>';
+}
+const comMudaSem = n => { st.comSem = maisDias(comPeriodo('semana').ini, n * 7); comCarregar(); renderComissoes(); };
+$('comSemAnt').addEventListener('click', () => comMudaSem(-1));
+$('comSemProx').addEventListener('click', () => comMudaSem(1));
+$('comAtualizar').addEventListener('click', () => { comCarregar(true); });
+$('comVendLinhas').addEventListener('change', async e => {
+  const { vp, vq, vc, vf } = e.target.dataset, id = Number(vp || vq || vc || vf); if (!id) return;
+  const txt = e.target.value.replace(/%|R\$/g, '').trim().replace(',', '.');
+  if (vc && txt && !(/^\d+(\.\d{1,2})?$/.test(txt) && Number(txt) <= 100)) { $('comVendErro').textContent = 'Porcentagem inválida. Exemplo: 2 ou 0,3. Vazio usa a do Bling.'; return; }
+  if (vf && txt && !/^\d{1,5}(\.\d{1,2})?$/.test(txt)) { $('comVendErro').textContent = 'Valor por aparelho inválido. Exemplo: 2 ou 2,50.'; return; }
+  // porcentagem e valor por aparelho não valem juntos: preencher um limpa o outro
+  const v = st.comVend.find(x => x.id === id), dados = vc ? { percentual: txt ? Number(txt) : null, ...(txt && { por_aparelho: null }) }
+    : vf ? { por_aparelho: txt ? Number(txt) : null, ...(txt && { percentual: null }) } : vp ? { pessoa: e.target.value.trim() || v.nome } : { periodo: e.target.value };
+  $('comVendErro').textContent = '';
+  try { await q(sb.from('comissao_vendedores').update(dados).eq('id', id)); Object.assign(v, dados); toast(`${v.nome}: salvo.`); }
+  catch (err) { $('comVendErro').textContent = msgErro(err); }
+  e.target.blur(); renderComissoes();
+});
 
 // Valores da comissão (só admin): cada mudança vale a partir de uma data; meses anteriores mantêm o valor antigo
 function renderValoresCom() {

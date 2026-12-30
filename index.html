@@ -45,6 +45,7 @@
     <button class="pasta" data-view="unitv">Vendas UniTv</button>
     <div class="grupo-label adm">Administração</div>
     <button class="pasta adm" data-view="contas">Contas e saldos</button>
+    <button class="pasta adm" data-view="comissoes">Comissões</button>
     <button class="pasta adm" data-view="compras">Compras</button>
     <button class="pasta adm" data-view="pedidos">Pedidos de compra</button>
     <button class="pasta adm" data-view="formas">Formas de pagamento</button>
@@ -217,27 +218,6 @@
               <tbody id="uniLinhas"></tbody>
             </table></div>
           </div>
-          <div class="painel adm">
-            <div class="secao-mes"><h2 style="margin-right:auto">Comissão da atendente</h2><label for="uniMes" style="font-size:12px;color:var(--muted)">Mês</label><input type="month" id="uniMes"></div>
-            <div class="tabela-wrap"><table>
-              <thead><tr><th>Faixa</th><th>Regra (valor unitário)</th><th class="v">Códigos</th><th class="v">Vendido</th><th>Cálculo</th><th class="v">Comissão</th></tr></thead>
-              <tbody id="uniComissao"></tbody>
-            </table></div>
-            <form class="lanc" id="comForm" novalidate style="margin-top:12px">
-              <div class="linha">
-                <div class="campo" style="flex:0 1 150px"><label for="comValor">R$ por código</label><input id="comValor" class="valor" inputmode="decimal" placeholder="1,00" autocomplete="off"></div>
-                <div class="campo" style="flex:0 1 170px"><label for="comUnitEsp">Especial: unitário de</label><input id="comUnitEsp" class="valor" inputmode="decimal" placeholder="30,00" autocomplete="off"></div>
-                <div class="campo" style="flex:0 1 170px"><label for="comValorEsp">Especial: R$ por código</label><input id="comValorEsp" class="valor" inputmode="decimal" placeholder="2,00" autocomplete="off"></div>
-                <div class="campo" style="flex:0 1 160px"><label for="comDesde">Vale a partir de</label><input type="date" id="comDesde"></div>
-              </div>
-              <div class="acoes-form">
-                <button type="submit" class="btn prim">Salvar comissão</button>
-                <span style="font-size:12px;color:var(--muted)">Vendas antes da data continuam com o valor antigo.</span>
-                <span class="erro" id="comErro" role="alert"></span>
-              </div>
-            </form>
-            <div class="totais" id="comHist" style="margin-top:8px"></div>
-          </div>
         </div>
         <aside class="resumo">
           <div class="painel"><div class="painel-cab"><h2>Estoque de códigos</h2></div><div class="totais" id="uniEstoque"></div></div>
@@ -252,6 +232,76 @@
             </form>
           </div>
         </aside>
+      </div>
+    </section>
+
+    <!-- ===== COMISSÕES (só admin, só Story's) ===== -->
+    <section id="v-comissoes" hidden>
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+        <div class="painel">
+          <div class="secao-mes">
+            <h2 style="margin-right:auto">Pagamento da semana</h2>
+            <button type="button" class="btn" id="comSemAnt" aria-label="Semana anterior">‹</button>
+            <b id="comSemana" style="font-size:13px"></b>
+            <button type="button" class="btn" id="comSemProx" aria-label="Próxima semana">›</button>
+            <button type="button" class="btn" id="comAtualizar">Atualizar</button>
+          </div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Vendedor</th><th class="v">Comissão</th><th class="v">Vendas</th><th class="v">Vendido</th></tr></thead>
+            <tbody id="comSemLinhas"></tbody>
+          </table></div>
+        </div>
+        <div class="painel">
+          <div class="secao-mes"><h2 style="margin-right:auto">Pagamento do mês</h2><label for="uniMes" style="font-size:12px;color:var(--muted)">Mês</label><input type="month" id="uniMes"></div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Vendedor</th><th class="v">Comissão</th><th class="v">Celulares</th><th class="v">Tablets</th><th class="v">Vendido</th></tr></thead>
+            <tbody id="comMesLinhas"></tbody>
+          </table></div>
+        </div>
+        <div class="painel">
+          <div class="painel-cab"><h2>UniTv: comissão da atendente</h2><span style="font-size:12px;color:var(--muted)" id="comUniMes"></span></div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Faixa</th><th>Regra (valor unitário)</th><th class="v">Códigos</th><th class="v">Vendido</th><th>Cálculo</th><th class="v">Comissão</th></tr></thead>
+            <tbody id="uniComissao"></tbody>
+          </table></div>
+          <form class="lanc" id="comIniForm" novalidate style="margin-top:12px">
+            <div class="linha" style="align-items:flex-end">
+              <div class="campo" style="flex:0 1 190px"><label for="comIni">Pagar comissão a partir de</label><input class="campo-data" id="comIni"></div>
+              <button type="submit" class="btn prim">Salvar data</button>
+            </div>
+            <span style="font-size:12px;color:var(--muted)" id="comIniInfo"></span>
+            <span class="erro" id="comIniErro" role="alert"></span>
+          </form>
+          <form class="lanc" id="comForm" novalidate style="margin-top:12px">
+            <div class="linha">
+              <div class="campo" style="flex:0 1 150px"><label for="comValor">R$ por código</label><input id="comValor" class="valor" inputmode="decimal" placeholder="1,00" autocomplete="off"></div>
+              <div class="campo" style="flex:0 1 170px"><label for="comUnitEsp">Especial: unitário de</label><input id="comUnitEsp" class="valor" inputmode="decimal" placeholder="30,00" autocomplete="off"></div>
+              <div class="campo" style="flex:0 1 170px"><label for="comValorEsp">Especial: R$ por código</label><input id="comValorEsp" class="valor" inputmode="decimal" placeholder="2,00" autocomplete="off"></div>
+              <div class="campo" style="flex:0 1 160px"><label for="comDesde">Valor muda a partir de</label><input type="date" id="comDesde"></div>
+            </div>
+            <div class="acoes-form">
+              <button type="submit" class="btn prim">Salvar comissão</button>
+              <span style="font-size:12px;color:var(--muted)">Muda só o valor por código. Vendas antes da data continuam com o valor antigo.</span>
+              <span class="erro" id="comErro" role="alert"></span>
+            </div>
+          </form>
+          <div class="totais" id="comHist" style="margin-top:8px"></div>
+        </div>
+        <div class="painel">
+          <div class="painel-cab"><h2>Total do mês por pessoa</h2><span style="font-size:12px;color:var(--muted)">Vendas do mês: o que é pago por semana + o que é pago por mês</span></div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Pessoa</th><th class="v">Total</th><th class="v">Paga por semana</th><th class="v">Paga por mês</th></tr></thead>
+            <tbody id="comPessoas"></tbody>
+          </table></div>
+        </div>
+        <div class="painel">
+          <div class="painel-cab"><h2>Quem soma com quem</h2><span style="font-size:12px;color:var(--muted)">Mesmo nome em "Somar em" = comissões juntas. Os dois vazios = comissão do Bling</span></div>
+          <div class="tabela-wrap"><table>
+            <thead><tr><th>Vendedor no Bling</th><th>Somar em</th><th>Pagamento</th><th>Comissão (%)</th><th>ou R$ por aparelho</th></tr></thead>
+            <tbody id="comVendLinhas"></tbody>
+          </table></div>
+          <p class="erro" id="comVendErro" role="alert" style="padding:0 14px"></p>
+        </div>
       </div>
     </section>
 

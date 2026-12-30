@@ -483,3 +483,7 @@ button.cmp-tile:hover{border-color:var(--accent)}
 .rel-pronto a{color:var(--accent);font-weight:600}
 .rel-pronto small{color:var(--muted)}
 .rel-pronto small:empty{display:none}
+.com-sub td{color:var(--muted);font-size:12px}
+.com-sub td:first-child{padding-left:28px}
+#v-comissoes table{min-width:0}
+.com-pct{color:var(--muted);font-weight:400}
